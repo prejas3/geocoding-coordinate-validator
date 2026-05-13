@@ -1,0 +1,161 @@
+# Geocoding Coordinate Validator 2.0
+
+Streamlit app for validating geographic coordinates from XLSX, CSV, or JSON files with a local SQLite cache and interchangeable geocoding providers.
+
+## Main Features
+
+- Reads `.xlsx`, `.csv`, and `.json` files.
+- Detects address-related columns by English keywords instead of requiring one rigid Excel template.
+- Lets the user confirm or adjust column mapping before validation.
+- Supports these providers:
+  - Geoapify
+  - Google Geocoding
+  - HERE Geocoding
+  - Mapbox Geocoding
+  - Trimble Maps / PC*MILER endpoint scaffold
+- Keeps a provider-aware local cache in `geoapify_cache.sqlite`.
+- Runs a pre-check before API calls.
+- Validates postal-code formats for European countries.
+- Detects fixable postal-code issues, including Polish 4-digit values that often mean Excel removed a leading zero.
+- Can export a fixed input workbook with postal-code fixes applied.
+- Allows custom OK/CHECK/BAD distance thresholds and match/confidence rules.
+- UI language selector: English by default, Polish available.
+- Exports validation results and pre-check report to Excel.
+
+## Input Data
+
+The app tries to map columns by keywords such as:
+
+- `address`, `street`, `street name`, `road`
+- `city`, `town`, `locality`
+- `postal code`, `postcode`, `zip`, `zip code`
+- `country`, `country code`
+- `latitude`, `lat`
+- `longitude`, `lon`, `lng`
+
+Required mapped fields:
+
+- Street / Address
+- City
+- Postal Code
+- Country Code
+- Latitude
+- Longitude
+
+`Location ID` is optional.
+
+## Pre-check and Postal-code Fixes
+
+Before calling any geocoding API, the app checks:
+
+- required mapped fields,
+- latitude and longitude format,
+- coordinate ranges,
+- country-specific European postal-code format,
+- fixable postal-code formatting issues.
+
+The postal-code validation is format-based. It does not verify that a code exists in an official postal-code database.
+
+European postal-code rules are included for common ISO country codes such as:
+
+`AL`, `AD`, `AT`, `BA`, `BE`, `BG`, `BY`, `CH`, `CY`, `CZ`, `DE`, `DK`, `EE`, `ES`, `FI`, `FO`, `FR`, `GB`, `GG`, `GI`, `GR`, `HR`, `HU`, `IE`, `IM`, `IS`, `IT`, `JE`, `LI`, `LT`, `LU`, `LV`, `MC`, `MD`, `ME`, `MK`, `MT`, `NL`, `NO`, `PL`, `PT`, `RO`, `RS`, `RU`, `SE`, `SI`, `SK`, `SM`, `TR`, `UA`, `VA`, `XK`.
+
+Postal-code fixes currently focus on safe normalization:
+
+- `PL` 4-digit numeric codes are treated as likely missing a leading zero and suggested as 5 digits, for example `5532` -> `05532`.
+- `PL` codes with a hyphen are normalized to 5 digits, for example `00-123` -> `00123`.
+- Other European codes are compacted when the compacted form matches the country rule, for example `SW1A 1AA` -> `SW1A1AA`.
+
+The app does not change country codes in the output. It only normalizes country-code aliases internally for validation logic.
+
+Rows with `WARNING` can still be validated using the suggested postal-code fix. Rows with `ERROR` are blocked from API calls until corrected.
+
+Use **Download input with postal-code fixes** to export a corrected input workbook.
+
+## Run Locally
+
+1. Create virtualenv:
+
+   ```bash
+   python -m venv .venv
+   ```
+
+2. Activate virtualenv:
+
+   Linux/macOS:
+
+   ```bash
+   source .venv/bin/activate
+   ```
+
+   Windows PowerShell may block activation scripts. You can skip activation and run commands through the venv Python directly.
+
+3. Install dependencies:
+
+   ```bash
+   .venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+
+4. Run the app:
+
+   ```bash
+   .venv\Scripts\python.exe -m streamlit run app.py
+   ```
+
+## Build EXE
+
+On Windows:
+
+```powershell
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m PyInstaller --onefile --name GeoapifyValidator --add-data "app.py;." --collect-all streamlit launcher.py
+```
+
+The executable is created at:
+
+```text
+dist\GeoapifyValidator.exe
+```
+
+When launched, the exe starts local Streamlit on `http://localhost:8501`, opens the browser, and creates/uses `geoapify_cache.sqlite` next to the exe.
+
+## Cache
+
+The cache is stored in:
+
+```text
+geoapify_cache.sqlite
+```
+
+Version 2.0 uses a provider-aware cache table:
+
+- `provider`
+- `normalized_address`
+- `original_address`
+- `api_lat`
+- `api_lon`
+- `formatted_address`
+- `confidence`
+- `confidence_street_level`
+- `confidence_building_level`
+- `match_type`
+- `raw_json`
+- `processed_at`
+- `error`
+
+Existing v1 Geoapify cache rows are migrated automatically into the v2 table with provider `geoapify`.
+
+## Statuses
+
+- `OK`: distance and match/confidence rules are satisfied.
+- `CHECK`: distance or confidence should be reviewed.
+- `BAD`: distance is above the configured CHECK threshold.
+- `NO_MATCH`: provider returned no result.
+- `ERROR`: API or input-data error.
+- `SKIPPED_ALREADY_PROCESSED`: result was loaded from cache.
+
+## Notes About Providers
+
+Each provider has different response fields and licensing rules. Geoapify exposes confidence fields directly. Google, HERE, Mapbox, and Trimble return different quality signals, so the app maps them into a common result shape where possible.
+
+For Trimble Maps / PC*MILER, confirm that the customer's license includes access to the required Trimble Maps REST Location APIs before production use.

@@ -1,0 +1,1164 @@
+from __future__ import annotations
+
+import io
+import json
+import math
+import os
+import re
+import sqlite3
+import sys
+import time
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import pandas as pd
+import requests
+import streamlit as st
+
+
+def get_base_dir() -> Path:
+    env_base_dir = os.environ.get("GEOAPP_BASE_DIR")
+    if env_base_dir:
+        return Path(env_base_dir)
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+CACHE_PATH = get_base_dir() / "geoapify_cache.sqlite"
+GEOAPIFY_URL = "https://api.geoapify.com/v1/geocode/search"
+GOOGLE_URL = "https://maps.googleapis.com/maps/api/geocode/json"
+HERE_URL = "https://geocode.search.hereapi.com/v1/geocode"
+MAPBOX_URL = "https://api.mapbox.com/geocoding/v5/mapbox.places/{query}.json"
+TRIMBLE_URL = "https://pcmiler.alk.com/apis/rest/v1.0/service.svc/locations"
+
+PROVIDERS = {
+    "geoapify": "Geoapify",
+    "google": "Google Geocoding",
+    "here": "HERE Geocoding",
+    "mapbox": "Mapbox Geocoding",
+    "trimble": "Trimble Maps / PC*MILER",
+}
+
+RESULT_COLUMNS = [
+    "API Provider",
+    "API Latitude",
+    "API Longitude",
+    "API Address",
+    "API Confidence",
+    "API Street Confidence",
+    "API Building Confidence",
+    "API Match Type",
+    "Distance Meters",
+    "Validation Status",
+    "Processed At",
+    "Precheck",
+    "Error",
+]
+
+CANONICAL_FIELDS = {
+    "location_id": {"label": "Location ID", "required": False},
+    "street": {"label": "Street / Address", "required": True},
+    "city": {"label": "City", "required": True},
+    "postal_code": {"label": "Postal Code", "required": True},
+    "country_code": {"label": "Country Code", "required": True},
+    "latitude": {"label": "Latitude", "required": True},
+    "longitude": {"label": "Longitude", "required": True},
+}
+
+FIELD_KEYWORDS = {
+    "location_id": ["location id", "location_id", "loc id", "id", "site id", "customer id"],
+    "street": ["street name", "street", "address", "address line", "road", "house"],
+    "city": ["city name", "city", "town", "locality", "municipality"],
+    "postal_code": ["postal code", "postcode", "post code", "zip code", "zipcode", "zip"],
+    "country_code": ["country code", "country", "country iso", "iso country"],
+    "latitude": ["latitude", "lat", "y"],
+    "longitude": ["longitude", "lon", "lng", "long", "x"],
+}
+
+EUROPE_POSTAL_RULES = {
+    "AL": {"name": "Albania", "pattern": r"^\d{4}$", "example": "1001"},
+    "AD": {"name": "Andorra", "pattern": r"^AD\d{3}$", "example": "AD500"},
+    "AT": {"name": "Austria", "pattern": r"^\d{4}$", "example": "1010"},
+    "BA": {"name": "Bosnia and Herzegovina", "pattern": r"^\d{5}$", "example": "71000"},
+    "BE": {"name": "Belgium", "pattern": r"^\d{4}$", "example": "1000"},
+    "BG": {"name": "Bulgaria", "pattern": r"^\d{4}$", "example": "1000"},
+    "BY": {"name": "Belarus", "pattern": r"^\d{6}$", "example": "220000"},
+    "CH": {"name": "Switzerland", "pattern": r"^\d{4}$", "example": "8000"},
+    "CY": {"name": "Cyprus", "pattern": r"^\d{4}$", "example": "1010"},
+    "CZ": {"name": "Czechia", "pattern": r"^\d{3}\s?\d{2}$", "example": "11000"},
+    "DE": {"name": "Germany", "pattern": r"^\d{5}$", "example": "10115"},
+    "DK": {"name": "Denmark", "pattern": r"^\d{4}$", "example": "2100"},
+    "EE": {"name": "Estonia", "pattern": r"^\d{5}$", "example": "10111"},
+    "ES": {"name": "Spain", "pattern": r"^\d{5}$", "example": "28013"},
+    "FI": {"name": "Finland", "pattern": r"^\d{5}$", "example": "00100"},
+    "FO": {"name": "Faroe Islands", "pattern": r"^\d{3}$", "example": "100"},
+    "FR": {"name": "France", "pattern": r"^\d{5}$", "example": "75001"},
+    "GB": {"name": "United Kingdom", "pattern": r"^[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}$", "example": "SW1A1AA"},
+    "GG": {"name": "Guernsey", "pattern": r"^GY\d[\dA-Z]?\s?\d[A-Z]{2}$", "example": "GY11AA"},
+    "GI": {"name": "Gibraltar", "pattern": r"^GX11\s?1AA$", "example": "GX111AA"},
+    "GR": {"name": "Greece", "pattern": r"^\d{3}\s?\d{2}$", "example": "10558"},
+    "HR": {"name": "Croatia", "pattern": r"^\d{5}$", "example": "10000"},
+    "HU": {"name": "Hungary", "pattern": r"^\d{4}$", "example": "1051"},
+    "IE": {"name": "Ireland", "pattern": r"^[A-Z0-9]{3}\s?[A-Z0-9]{4}$", "example": "D02X285"},
+    "IM": {"name": "Isle of Man", "pattern": r"^IM\d[\dA-Z]?\s?\d[A-Z]{2}$", "example": "IM11AA"},
+    "IS": {"name": "Iceland", "pattern": r"^\d{3}$", "example": "101"},
+    "IT": {"name": "Italy", "pattern": r"^\d{5}$", "example": "00118"},
+    "JE": {"name": "Jersey", "pattern": r"^JE\d[\dA-Z]?\s?\d[A-Z]{2}$", "example": "JE11AA"},
+    "LI": {"name": "Liechtenstein", "pattern": r"^\d{4}$", "example": "9490"},
+    "LT": {"name": "Lithuania", "pattern": r"^(LT-?)?\d{5}$", "example": "LT01100"},
+    "LU": {"name": "Luxembourg", "pattern": r"^\d{4}$", "example": "1111"},
+    "LV": {"name": "Latvia", "pattern": r"^(LV-?)?\d{4}$", "example": "LV1050"},
+    "MC": {"name": "Monaco", "pattern": r"^980\d{2}$", "example": "98000"},
+    "MD": {"name": "Moldova", "pattern": r"^(MD-?)?\d{4}$", "example": "MD2001"},
+    "ME": {"name": "Montenegro", "pattern": r"^\d{5}$", "example": "81000"},
+    "MK": {"name": "North Macedonia", "pattern": r"^\d{4}$", "example": "1000"},
+    "MT": {"name": "Malta", "pattern": r"^[A-Z]{3}\s?\d{4}$", "example": "VLT1117"},
+    "NL": {"name": "Netherlands", "pattern": r"^\d{4}\s?[A-Z]{2}$", "example": "1012AB"},
+    "NO": {"name": "Norway", "pattern": r"^\d{4}$", "example": "0150"},
+    "PL": {"name": "Poland", "pattern": r"^\d{5}$", "example": "00123"},
+    "PT": {"name": "Portugal", "pattern": r"^\d{4}-?\d{3}$", "example": "1000123"},
+    "RO": {"name": "Romania", "pattern": r"^\d{6}$", "example": "010011"},
+    "RS": {"name": "Serbia", "pattern": r"^\d{5}$", "example": "11000"},
+    "RU": {"name": "Russia", "pattern": r"^\d{6}$", "example": "101000"},
+    "SE": {"name": "Sweden", "pattern": r"^\d{3}\s?\d{2}$", "example": "11122"},
+    "SI": {"name": "Slovenia", "pattern": r"^\d{4}$", "example": "1000"},
+    "SK": {"name": "Slovakia", "pattern": r"^\d{3}\s?\d{2}$", "example": "81101"},
+    "SM": {"name": "San Marino", "pattern": r"^4789\d$", "example": "47890"},
+    "TR": {"name": "Turkey", "pattern": r"^\d{5}$", "example": "34000"},
+    "UA": {"name": "Ukraine", "pattern": r"^\d{5}$", "example": "01001"},
+    "VA": {"name": "Vatican City", "pattern": r"^00120$", "example": "00120"},
+    "XK": {"name": "Kosovo", "pattern": r"^\d{5}$", "example": "10000"},
+}
+
+OK_MATCH_TYPES = {
+    "full_match",
+    "match_by_building",
+    "match_by_street",
+    "rooftop",
+    "range_interpolated",
+    "street",
+    "houseNumber",
+    "address",
+}
+
+TRANSLATIONS = {
+    "en": {
+        "title": "Geocoding Coordinate Validator 2.0",
+        "caption": "Validate coordinates from XLSX, CSV, or JSON with provider-aware cache.",
+        "language": "Language",
+        "provider": "Geocoding provider",
+        "api_key": "API key / token",
+        "upload": "Upload XLSX, CSV, or JSON",
+        "preview": "Preview",
+        "mapping": "Column mapping",
+        "precheck": "Pre-check",
+        "settings": "Validation settings",
+        "start": "Start validation",
+        "download": "Download Excel",
+        "records": "Records",
+        "cached": "Already in cache",
+        "to_api": "Unique API calls",
+        "credits": "Estimated credits",
+        "invalid": "Pre-check issues",
+        "warning_3000": "More than 3000 unique API calls are needed. Consider lowering the session limit and continuing later.",
+        "need_key": "Enter an API key before calling the selected provider.",
+        "done": "Validation finished for the available session scope.",
+        "stopped": "Processing stopped. Current results and cache were preserved; you can continue later.",
+        "file_help": "Upload a file to preview data and configure mapping.",
+    },
+    "pl": {
+        "title": "Walidator Wspolrzednych 2.0",
+        "caption": "Walidacja wspolrzednych z XLSX, CSV albo JSON z cache per provider API.",
+        "language": "Jezyk",
+        "provider": "Provider geocodingu",
+        "api_key": "API key / token",
+        "upload": "Wgraj XLSX, CSV albo JSON",
+        "preview": "Podglad",
+        "mapping": "Mapowanie kolumn",
+        "precheck": "Walidacja wstepna",
+        "settings": "Ustawienia walidacji",
+        "start": "Start validation",
+        "download": "Download Excel",
+        "records": "Rekordy",
+        "cached": "Juz w cache",
+        "to_api": "Unikalne zapytania API",
+        "credits": "Szacowane credits",
+        "invalid": "Problemy pre-check",
+        "warning_3000": "Do API trzeba wyslac ponad 3000 unikalnych zapytan. Zmniejsz limit sesji i kontynuuj pozniej.",
+        "need_key": "Podaj API key przed odpytaniem wybranego providera.",
+        "done": "Walidacja zakonczona dla dostepnego zakresu tej sesji.",
+        "stopped": "Przetwarzanie zatrzymane. Zachowano wyniki i cache; mozesz kontynuowac pozniej.",
+        "file_help": "Wgraj plik, aby zobaczyc dane i skonfigurowac mapowanie.",
+    },
+}
+
+
+@dataclass
+class ValidationRules:
+    ok_distance_m: float
+    check_distance_m: float
+    min_ok_confidence: float
+    medium_confidence_min: float
+    medium_confidence_max: float
+    ok_match_types: set[str]
+
+
+@dataclass
+class GeocodeResult:
+    api_lat: float | None = None
+    api_lon: float | None = None
+    formatted_address: str | None = None
+    confidence: float | None = None
+    confidence_street_level: float | None = None
+    confidence_building_level: float | None = None
+    match_type: str | None = None
+    raw_json: dict[str, Any] | list[Any] | None = None
+    processed_at: str | None = None
+    error: str | None = None
+    from_cache: bool = False
+    no_match: bool = False
+
+
+def tr(lang: str, key: str) -> str:
+    return TRANSLATIONS.get(lang, TRANSLATIONS["en"]).get(key, TRANSLATIONS["en"].get(key, key))
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def normalize_address(address: str) -> str:
+    return re.sub(r"\s+", " ", str(address).strip().lower())
+
+
+def normalize_col_name(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(name).strip().lower()).strip()
+
+
+def as_text(value: Any) -> str:
+    if pd.isna(value):
+        return ""
+    text = str(value).strip()
+    if text.endswith(".0") and re.fullmatch(r"\d+\.0", text):
+        return text[:-2]
+    return text
+
+
+def as_float(value: Any) -> float | None:
+    if pd.isna(value):
+        return None
+    try:
+        return float(str(value).replace(",", ".").strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def normalize_country(value: Any) -> str:
+    country = as_text(value).upper()
+    if country in {"PL", "POL", "POLAND", "POLSKA"}:
+        return "PL"
+    if country in {"UK", "UNITED KINGDOM", "GREAT BRITAIN"}:
+        return "GB"
+    if country in {"EL", "GREECE"}:
+        return "GR"
+    return country
+
+
+def compact_postal_code(value: Any) -> str:
+    return re.sub(r"[\s-]+", "", as_text(value).strip().upper())
+
+
+def normalize_polish_postal_code(value: Any) -> str:
+    code = as_text(value)
+    digits = re.sub(r"\D", "", code)
+    if len(digits) == 5:
+        return digits
+    return compact_postal_code(code)
+
+
+def suggested_postal_code_fix(country: str, postal_code: Any) -> str | None:
+    code = as_text(postal_code)
+    compact = compact_postal_code(code)
+    digits = re.sub(r"\D", "", compact)
+    if country == "PL":
+        if len(digits) == 5 and compact != digits:
+            return digits
+        if len(digits) == 4:
+            return f"0{digits}"
+    rule = EUROPE_POSTAL_RULES.get(country)
+    if rule and compact and re.fullmatch(rule["pattern"], compact):
+        return compact if compact != code else None
+    return None
+
+
+def validate_postal_code(country: str, postal_code: Any) -> tuple[str | None, str | None]:
+    code = as_text(postal_code)
+    compact = compact_postal_code(code)
+    rule = EUROPE_POSTAL_RULES.get(country)
+    if not rule:
+        return None, None
+    if re.fullmatch(rule["pattern"], compact):
+        return None, None
+    if country == "PL" and re.fullmatch(r"\d{4}", compact):
+        return "ERROR", "Polish postal code has 4 digits; likely leading zero was removed"
+    return "ERROR", f"{rule['name']} postal code should match format like {rule['example']}"
+
+
+def load_input_file(uploaded_file: Any) -> pd.DataFrame:
+    name = uploaded_file.name.lower()
+    if name.endswith((".xlsx", ".xlsm", ".xls")):
+        return pd.read_excel(uploaded_file, dtype=str)
+    if name.endswith(".csv"):
+        try:
+            return pd.read_csv(uploaded_file, dtype=str, sep=None, engine="python", encoding="utf-8-sig")
+        except UnicodeDecodeError:
+            uploaded_file.seek(0)
+            return pd.read_csv(uploaded_file, dtype=str, sep=None, engine="python", encoding="latin1")
+    if name.endswith(".json"):
+        payload = json.load(uploaded_file)
+        if isinstance(payload, list):
+            return pd.json_normalize(payload).astype("string")
+        if isinstance(payload, dict):
+            list_keys = [key for key, value in payload.items() if isinstance(value, list)]
+            if list_keys:
+                return pd.json_normalize(payload[list_keys[0]]).astype("string")
+            return pd.json_normalize(payload).astype("string")
+        raise ValueError("Unsupported JSON structure")
+    raise ValueError("Unsupported file type")
+
+
+def guess_column_mapping(df: pd.DataFrame) -> dict[str, str | None]:
+    mapping: dict[str, str | None] = {}
+    normalized_columns = {column: normalize_col_name(column) for column in df.columns}
+    for field, keywords in FIELD_KEYWORDS.items():
+        best_column = None
+        best_score = 0
+        for column, normalized in normalized_columns.items():
+            score = 0
+            for keyword in keywords:
+                normalized_keyword = normalize_col_name(keyword)
+                if normalized == normalized_keyword:
+                    score = max(score, 100)
+                elif normalized_keyword in normalized:
+                    score = max(score, 70)
+                elif all(part in normalized for part in normalized_keyword.split()):
+                    score = max(score, 50)
+            if score > best_score:
+                best_score = score
+                best_column = column
+        mapping[field] = best_column if best_score else None
+    return mapping
+
+
+def mapped_value(row: pd.Series, mapping: dict[str, str | None], field: str) -> str:
+    column = mapping.get(field)
+    if not column:
+        return ""
+    return as_text(row.get(column))
+
+
+def build_address(row: pd.Series, mapping: dict[str, str | None]) -> str:
+    street = mapped_value(row, mapping, "street")
+    postal_code = mapped_value(row, mapping, "postal_code")
+    city = mapped_value(row, mapping, "city")
+    country = mapped_value(row, mapping, "country_code")
+    return normalize_address(f"{street}, {postal_code} {city}, {country}")
+
+
+def address_display(row: pd.Series, mapping: dict[str, str | None]) -> str:
+    street = mapped_value(row, mapping, "street")
+    postal_code = mapped_value(row, mapping, "postal_code")
+    city = mapped_value(row, mapping, "city")
+    country = mapped_value(row, mapping, "country_code")
+    if normalize_country(country) == "PL":
+        postal_code = normalize_polish_postal_code(postal_code)
+    return re.sub(r"\s+", " ", f"{street}, {postal_code} {city}, {country}").strip()
+
+
+def fixed_address_display(row: pd.Series, mapping: dict[str, str | None]) -> str:
+    street = mapped_value(row, mapping, "street")
+    postal_code = fixed_postal_code_value(row, mapping) or mapped_value(row, mapping, "postal_code")
+    city = mapped_value(row, mapping, "city")
+    country = mapped_value(row, mapping, "country_code")
+    return re.sub(r"\s+", " ", f"{street}, {postal_code} {city}, {country}").strip()
+
+
+def cache_address_for_validation(row: pd.Series, mapping: dict[str, str | None]) -> str:
+    street = mapped_value(row, mapping, "street")
+    postal_code = fixed_postal_code_value(row, mapping) or mapped_value(row, mapping, "postal_code")
+    city = mapped_value(row, mapping, "city")
+    country = mapped_value(row, mapping, "country_code")
+    return normalize_address(f"{street}, {postal_code} {city}, {country}")
+
+
+def fixed_postal_code_value(row: pd.Series, mapping: dict[str, str | None]) -> str | None:
+    country = normalize_country(mapped_value(row, mapping, "country_code"))
+    postal_code = mapped_value(row, mapping, "postal_code")
+    return suggested_postal_code_fix(country, postal_code)
+
+
+def apply_safe_postal_fixes(df: pd.DataFrame, mapping: dict[str, str | None]) -> pd.DataFrame:
+    fixed_df = df.copy()
+    postal_column = mapping.get("postal_code")
+    if not postal_column:
+        return fixed_df
+    for index, row in fixed_df.iterrows():
+        fix = fixed_postal_code_value(row, mapping)
+        if fix:
+            fixed_df.at[index, postal_column] = fix
+    return fixed_df
+
+
+def precheck_row(row: pd.Series, mapping: dict[str, str | None]) -> tuple[str | None, str | None, str | None]:
+    missing_fields = [
+        config["label"]
+        for field, config in CANONICAL_FIELDS.items()
+        if config["required"] and not mapped_value(row, mapping, field)
+    ]
+    if missing_fields:
+        return "ERROR", f"Missing data: {', '.join(missing_fields)}", None
+
+    lat = as_float(mapped_value(row, mapping, "latitude"))
+    lon = as_float(mapped_value(row, mapping, "longitude"))
+    if lat is None or lon is None:
+        return "ERROR", "Invalid or missing coordinates", None
+    if not -90 <= lat <= 90 or not -180 <= lon <= 180:
+        return "ERROR", "Coordinates out of range", None
+
+    country = normalize_country(mapped_value(row, mapping, "country_code"))
+    postal_code = mapped_value(row, mapping, "postal_code")
+    postal_severity, postal_message = validate_postal_code(country, postal_code)
+    postal_fix = suggested_postal_code_fix(country, postal_code)
+    if postal_severity:
+        if postal_fix:
+            return "WARNING", postal_message, postal_fix
+        return postal_severity, postal_message, postal_fix
+    if postal_fix:
+        return "WARNING", "Postal code can be normalized before validation", postal_fix
+    return None, None, None
+
+
+def build_precheck(df: pd.DataFrame, mapping: dict[str, str | None]) -> pd.DataFrame:
+    rows = []
+    for index, row in df.iterrows():
+        severity, message, suggested_fix = precheck_row(row, mapping)
+        rows.append(
+            {
+                "Row": index + 2,
+                "Severity": severity or "OK",
+                "Message": message or "",
+                "Suggested Postal Code": suggested_fix or "",
+                "Address": address_display(row, mapping) if severity is None else "",
+                "Fixed Address": fixed_address_display(row, mapping) if suggested_fix else "",
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def init_cache() -> None:
+    with sqlite3.connect(CACHE_PATH) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS geocode_cache_v2 (
+                provider TEXT NOT NULL,
+                normalized_address TEXT NOT NULL,
+                original_address TEXT NOT NULL,
+                api_lat REAL,
+                api_lon REAL,
+                formatted_address TEXT,
+                confidence REAL,
+                confidence_street_level REAL,
+                confidence_building_level REAL,
+                match_type TEXT,
+                raw_json TEXT,
+                processed_at TEXT NOT NULL,
+                error TEXT,
+                PRIMARY KEY (provider, normalized_address)
+            )
+            """
+        )
+        old_exists = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='geocode_cache'"
+        ).fetchone()
+        if old_exists:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO geocode_cache_v2 (
+                    provider,
+                    normalized_address,
+                    original_address,
+                    api_lat,
+                    api_lon,
+                    formatted_address,
+                    confidence,
+                    confidence_street_level,
+                    confidence_building_level,
+                    match_type,
+                    raw_json,
+                    processed_at,
+                    error
+                )
+                SELECT
+                    'geoapify',
+                    normalized_address,
+                    original_address,
+                    api_lat,
+                    api_lon,
+                    formatted_address,
+                    confidence,
+                    confidence_street_level,
+                    confidence_building_level,
+                    match_type,
+                    raw_json,
+                    processed_at,
+                    error
+                FROM geocode_cache
+                """
+            )
+        conn.commit()
+
+
+def row_to_geocode_result(row: sqlite3.Row) -> GeocodeResult:
+    raw_json = None
+    if row["raw_json"]:
+        try:
+            raw_json = json.loads(row["raw_json"])
+        except json.JSONDecodeError:
+            raw_json = None
+    return GeocodeResult(
+        api_lat=row["api_lat"],
+        api_lon=row["api_lon"],
+        formatted_address=row["formatted_address"],
+        confidence=row["confidence"],
+        confidence_street_level=row["confidence_street_level"],
+        confidence_building_level=row["confidence_building_level"],
+        match_type=row["match_type"],
+        raw_json=raw_json,
+        processed_at=row["processed_at"],
+        error=row["error"],
+        from_cache=True,
+        no_match=row["api_lat"] is None or row["api_lon"] is None,
+    )
+
+
+def get_cached_results(provider: str, normalized_addresses: list[str]) -> dict[str, GeocodeResult]:
+    unique_addresses = sorted(set(normalized_addresses))
+    if not unique_addresses:
+        return {}
+    results: dict[str, GeocodeResult] = {}
+    with sqlite3.connect(CACHE_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        for start in range(0, len(unique_addresses), 500):
+            chunk = unique_addresses[start : start + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                f"""
+                SELECT * FROM geocode_cache_v2
+                WHERE provider = ? AND normalized_address IN ({placeholders})
+                """,
+                [provider, *chunk],
+            ).fetchall()
+            for row in rows:
+                results[row["normalized_address"]] = row_to_geocode_result(row)
+    return results
+
+
+def save_cache_result(provider: str, normalized_address: str, original_address: str, result: GeocodeResult) -> None:
+    with sqlite3.connect(CACHE_PATH) as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO geocode_cache_v2 (
+                provider,
+                normalized_address,
+                original_address,
+                api_lat,
+                api_lon,
+                formatted_address,
+                confidence,
+                confidence_street_level,
+                confidence_building_level,
+                match_type,
+                raw_json,
+                processed_at,
+                error
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                provider,
+                normalized_address,
+                original_address,
+                result.api_lat,
+                result.api_lon,
+                result.formatted_address,
+                result.confidence,
+                result.confidence_street_level,
+                result.confidence_building_level,
+                result.match_type,
+                json.dumps(result.raw_json, ensure_ascii=False) if result.raw_json else None,
+                result.processed_at or utc_now_iso(),
+                result.error,
+            ),
+        )
+        conn.commit()
+
+
+def should_cache_result(result: GeocodeResult) -> bool:
+    return result.error is None
+
+
+def haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    earth_radius_m = 6_371_000
+    phi1 = math.radians(lat1)
+    phi2 = math.radians(lat2)
+    delta_phi = math.radians(lat2 - lat1)
+    delta_lambda = math.radians(lon2 - lon1)
+    a = (
+        math.sin(delta_phi / 2) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2) ** 2
+    )
+    return earth_radius_m * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def call_geoapify(address: str, api_key: str, session: requests.Session, timeout_seconds: int) -> GeocodeResult:
+    processed_at = utc_now_iso()
+    try:
+        response = session.get(
+            GEOAPIFY_URL,
+            params={"text": address, "apiKey": api_key, "limit": 1, "format": "json"},
+            timeout=timeout_seconds,
+        )
+    except requests.Timeout:
+        return GeocodeResult(processed_at=processed_at, error="Geoapify request timed out")
+    except requests.RequestException as exc:
+        return GeocodeResult(processed_at=processed_at, error=f"Geoapify request failed: {exc}")
+
+    if response.status_code in (401, 403):
+        return GeocodeResult(processed_at=processed_at, error="Invalid Geoapify API key")
+    if response.status_code == 429:
+        return GeocodeResult(processed_at=processed_at, error="Geoapify rate or daily limit exceeded")
+    if not response.ok:
+        return GeocodeResult(processed_at=processed_at, error=f"Geoapify HTTP {response.status_code}")
+
+    payload = response.json()
+    results = payload.get("results") or []
+    if not results:
+        return GeocodeResult(raw_json=payload, processed_at=processed_at, no_match=True)
+    item = results[0]
+    rank = item.get("rank") or {}
+    return GeocodeResult(
+        api_lat=as_float(item.get("lat")),
+        api_lon=as_float(item.get("lon")),
+        formatted_address=item.get("formatted"),
+        confidence=as_float(rank.get("confidence")),
+        confidence_street_level=as_float(rank.get("confidence_street_level")),
+        confidence_building_level=as_float(rank.get("confidence_building_level")),
+        match_type=rank.get("match_type"),
+        raw_json=payload,
+        processed_at=processed_at,
+    )
+
+
+def call_google(address: str, api_key: str, session: requests.Session, timeout_seconds: int) -> GeocodeResult:
+    processed_at = utc_now_iso()
+    try:
+        response = session.get(GOOGLE_URL, params={"address": address, "key": api_key}, timeout=timeout_seconds)
+    except requests.Timeout:
+        return GeocodeResult(processed_at=processed_at, error="Google request timed out")
+    except requests.RequestException as exc:
+        return GeocodeResult(processed_at=processed_at, error=f"Google request failed: {exc}")
+    if response.status_code == 429:
+        return GeocodeResult(processed_at=processed_at, error="Google rate or daily limit exceeded")
+    if not response.ok:
+        return GeocodeResult(processed_at=processed_at, error=f"Google HTTP {response.status_code}")
+
+    payload = response.json()
+    status = payload.get("status")
+    if status == "ZERO_RESULTS":
+        return GeocodeResult(raw_json=payload, processed_at=processed_at, no_match=True)
+    if status in {"OVER_QUERY_LIMIT", "REQUEST_DENIED", "INVALID_REQUEST"}:
+        return GeocodeResult(raw_json=payload, processed_at=processed_at, error=f"Google {status}")
+    results = payload.get("results") or []
+    if not results:
+        return GeocodeResult(raw_json=payload, processed_at=processed_at, no_match=True)
+    item = results[0]
+    location = (item.get("geometry") or {}).get("location") or {}
+    location_type = (item.get("geometry") or {}).get("location_type")
+    match_type = "partial_match" if item.get("partial_match") else location_type
+    return GeocodeResult(
+        api_lat=as_float(location.get("lat")),
+        api_lon=as_float(location.get("lng")),
+        formatted_address=item.get("formatted_address"),
+        match_type=match_type,
+        raw_json=payload,
+        processed_at=processed_at,
+    )
+
+
+def call_here(address: str, api_key: str, session: requests.Session, timeout_seconds: int) -> GeocodeResult:
+    processed_at = utc_now_iso()
+    try:
+        response = session.get(HERE_URL, params={"q": address, "apiKey": api_key, "limit": 1}, timeout=timeout_seconds)
+    except requests.Timeout:
+        return GeocodeResult(processed_at=processed_at, error="HERE request timed out")
+    except requests.RequestException as exc:
+        return GeocodeResult(processed_at=processed_at, error=f"HERE request failed: {exc}")
+    if response.status_code in (401, 403):
+        return GeocodeResult(processed_at=processed_at, error="Invalid HERE API key")
+    if response.status_code == 429:
+        return GeocodeResult(processed_at=processed_at, error="HERE rate or daily limit exceeded")
+    if not response.ok:
+        return GeocodeResult(processed_at=processed_at, error=f"HERE HTTP {response.status_code}")
+
+    payload = response.json()
+    items = payload.get("items") or []
+    if not items:
+        return GeocodeResult(raw_json=payload, processed_at=processed_at, no_match=True)
+    item = items[0]
+    position = item.get("position") or {}
+    scoring = item.get("scoring") or {}
+    return GeocodeResult(
+        api_lat=as_float(position.get("lat")),
+        api_lon=as_float(position.get("lng")),
+        formatted_address=(item.get("address") or {}).get("label") or item.get("title"),
+        confidence=as_float(scoring.get("queryScore")),
+        match_type=item.get("resultType"),
+        raw_json=payload,
+        processed_at=processed_at,
+    )
+
+
+def call_mapbox(address: str, api_key: str, session: requests.Session, timeout_seconds: int) -> GeocodeResult:
+    processed_at = utc_now_iso()
+    try:
+        response = session.get(
+            MAPBOX_URL.format(query=quote(address)),
+            params={"access_token": api_key, "limit": 1},
+            timeout=timeout_seconds,
+        )
+    except requests.Timeout:
+        return GeocodeResult(processed_at=processed_at, error="Mapbox request timed out")
+    except requests.RequestException as exc:
+        return GeocodeResult(processed_at=processed_at, error=f"Mapbox request failed: {exc}")
+    if response.status_code in (401, 403):
+        return GeocodeResult(processed_at=processed_at, error="Invalid Mapbox access token")
+    if response.status_code == 429:
+        return GeocodeResult(processed_at=processed_at, error="Mapbox rate or daily limit exceeded")
+    if not response.ok:
+        return GeocodeResult(processed_at=processed_at, error=f"Mapbox HTTP {response.status_code}")
+
+    payload = response.json()
+    features = payload.get("features") or []
+    if not features:
+        return GeocodeResult(raw_json=payload, processed_at=processed_at, no_match=True)
+    item = features[0]
+    coords = item.get("center") or [None, None]
+    place_types = item.get("place_type") or []
+    return GeocodeResult(
+        api_lat=as_float(coords[1]),
+        api_lon=as_float(coords[0]),
+        formatted_address=item.get("place_name"),
+        confidence=as_float(item.get("relevance")),
+        match_type=place_types[0] if place_types else None,
+        raw_json=payload,
+        processed_at=processed_at,
+    )
+
+
+def call_trimble(
+    row: pd.Series,
+    mapping: dict[str, str | None],
+    api_key: str,
+    session: requests.Session,
+    timeout_seconds: int,
+) -> GeocodeResult:
+    processed_at = utc_now_iso()
+    params = {
+        "authToken": api_key,
+        "street": mapped_value(row, mapping, "street"),
+        "city": mapped_value(row, mapping, "city"),
+        "postcode": mapped_value(row, mapping, "postal_code"),
+        "region": normalize_country(mapped_value(row, mapping, "country_code")),
+    }
+    try:
+        response = session.get(TRIMBLE_URL, params=params, timeout=timeout_seconds)
+    except requests.Timeout:
+        return GeocodeResult(processed_at=processed_at, error="Trimble request timed out")
+    except requests.RequestException as exc:
+        return GeocodeResult(processed_at=processed_at, error=f"Trimble request failed: {exc}")
+    if response.status_code in (401, 403):
+        return GeocodeResult(processed_at=processed_at, error="Invalid Trimble token or missing license")
+    if response.status_code == 429:
+        return GeocodeResult(processed_at=processed_at, error="Trimble rate or daily limit exceeded")
+    if not response.ok:
+        return GeocodeResult(processed_at=processed_at, error=f"Trimble HTTP {response.status_code}")
+
+    payload = response.json()
+    items = payload if isinstance(payload, list) else payload.get("Locations") or payload.get("locations") or []
+    if not items:
+        return GeocodeResult(raw_json=payload, processed_at=processed_at, no_match=True)
+    item = items[0]
+    coords = item.get("Coords") or item.get("coords") or item.get("Coordinates") or {}
+    address = item.get("Address") or item.get("address") or item.get("Label") or item.get("label")
+    return GeocodeResult(
+        api_lat=as_float(coords.get("Lat") or coords.get("lat") or item.get("Lat") or item.get("lat")),
+        api_lon=as_float(coords.get("Lon") or coords.get("lon") or coords.get("Lng") or item.get("Lon") or item.get("lon")),
+        formatted_address=address if isinstance(address, str) else json.dumps(address, ensure_ascii=False),
+        match_type=as_text(item.get("GeocodeQuality") or item.get("Confidence") or item.get("confidence")),
+        raw_json=payload,
+        processed_at=processed_at,
+    )
+
+
+def call_provider(
+    provider: str,
+    row: pd.Series,
+    mapping: dict[str, str | None],
+    address: str,
+    api_key: str,
+    session: requests.Session,
+    timeout_seconds: int,
+) -> GeocodeResult:
+    try:
+        if provider == "geoapify":
+            return call_geoapify(address, api_key, session, timeout_seconds)
+        if provider == "google":
+            return call_google(address, api_key, session, timeout_seconds)
+        if provider == "here":
+            return call_here(address, api_key, session, timeout_seconds)
+        if provider == "mapbox":
+            return call_mapbox(address, api_key, session, timeout_seconds)
+        if provider == "trimble":
+            return call_trimble(row, mapping, api_key, session, timeout_seconds)
+        return GeocodeResult(processed_at=utc_now_iso(), error="Unsupported provider")
+    except ValueError:
+        return GeocodeResult(processed_at=utc_now_iso(), error=f"{PROVIDERS[provider]} returned invalid JSON")
+
+
+def determine_status(result: GeocodeResult, distance_meters: float | None, rules: ValidationRules) -> str:
+    if result.from_cache:
+        return "SKIPPED_ALREADY_PROCESSED"
+    if result.error:
+        return "ERROR"
+    if result.no_match or result.api_lat is None or result.api_lon is None:
+        return "NO_MATCH"
+    if distance_meters is None:
+        return "ERROR"
+    if distance_meters > rules.check_distance_m:
+        return "BAD"
+    if distance_meters > rules.ok_distance_m:
+        return "CHECK"
+    if (
+        result.confidence is not None
+        and rules.medium_confidence_min <= result.confidence < rules.medium_confidence_max
+    ):
+        return "CHECK"
+    confidence_ok = result.confidence is None or result.confidence >= rules.min_ok_confidence
+    match_ok = not rules.ok_match_types or (result.match_type or "") in rules.ok_match_types
+    if distance_meters <= rules.ok_distance_m and confidence_ok and match_ok:
+        return "OK"
+    return "CHECK"
+
+
+def result_to_columns(
+    provider: str,
+    result: GeocodeResult,
+    original_lat: float | None,
+    original_lon: float | None,
+    precheck_message: str | None,
+    rules: ValidationRules,
+) -> dict[str, Any]:
+    distance = None
+    if (
+        original_lat is not None
+        and original_lon is not None
+        and result.api_lat is not None
+        and result.api_lon is not None
+    ):
+        distance = haversine_meters(original_lat, original_lon, result.api_lat, result.api_lon)
+    return {
+        "API Provider": PROVIDERS.get(provider, provider),
+        "API Latitude": result.api_lat,
+        "API Longitude": result.api_lon,
+        "API Address": result.formatted_address,
+        "API Confidence": result.confidence,
+        "API Street Confidence": result.confidence_street_level,
+        "API Building Confidence": result.confidence_building_level,
+        "API Match Type": result.match_type,
+        "Distance Meters": round(distance, 2) if distance is not None else None,
+        "Validation Status": determine_status(result, distance, rules),
+        "Processed At": result.processed_at,
+        "Precheck": precheck_message,
+        "Error": result.error,
+    }
+
+
+def make_excel_download(df: pd.DataFrame, precheck_df: pd.DataFrame) -> bytes:
+    buffer = io.BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        df.to_excel(writer, index=False, sheet_name="validation")
+        precheck_df.to_excel(writer, index=False, sheet_name="precheck")
+    return buffer.getvalue()
+
+
+def make_fixed_input_download(df: pd.DataFrame, mapping: dict[str, str | None]) -> bytes:
+    fixed_df = apply_safe_postal_fixes(df, mapping)
+    buffer = io.BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        fixed_df.to_excel(writer, index=False, sheet_name="fixed_input")
+    return buffer.getvalue()
+
+
+def main() -> None:
+    st.set_page_config(page_title="Geocoding Coordinate Validator 2.0", layout="wide")
+    init_cache()
+
+    lang = st.sidebar.selectbox("Language / Jezyk", ["en", "pl"], format_func=lambda code: "English" if code == "en" else "Polski")
+    st.title(tr(lang, "title"))
+    st.caption(tr(lang, "caption"))
+
+    provider = st.sidebar.selectbox(
+        tr(lang, "provider"),
+        list(PROVIDERS.keys()),
+        format_func=lambda key: PROVIDERS[key],
+    )
+    api_key = st.sidebar.text_input(tr(lang, "api_key"), type="password")
+    timeout_seconds = st.sidebar.number_input("API timeout (s)", min_value=5, value=20, step=5)
+
+    uploaded_file = st.file_uploader(tr(lang, "upload"), type=["xlsx", "xlsm", "xls", "csv", "json"])
+    if uploaded_file is None:
+        st.info(tr(lang, "file_help"))
+        return
+
+    try:
+        df = load_input_file(uploaded_file)
+    except Exception as exc:
+        st.error(str(exc))
+        return
+
+    st.subheader(tr(lang, "preview"))
+    st.dataframe(df.head(20), use_container_width=True)
+
+    guessed_mapping = guess_column_mapping(df)
+    st.subheader(tr(lang, "mapping"))
+    options = [""] + list(df.columns)
+    mapping: dict[str, str | None] = {}
+    mapping_columns = st.columns(4)
+    for offset, (field, config) in enumerate(CANONICAL_FIELDS.items()):
+        default = guessed_mapping.get(field)
+        index = options.index(default) if default in options else 0
+        with mapping_columns[offset % 4]:
+            mapping[field] = st.selectbox(
+                f"{config['label']}{' *' if config['required'] else ''}",
+                options,
+                index=index,
+                format_func=lambda value: value or "-- not mapped --",
+                key=f"mapping_{field}",
+            ) or None
+
+    missing_required_mapping = [
+        config["label"]
+        for field, config in CANONICAL_FIELDS.items()
+        if config["required"] and not mapping.get(field)
+    ]
+    if missing_required_mapping:
+        st.warning(f"Map required fields: {', '.join(missing_required_mapping)}")
+        return
+
+    precheck_df = build_precheck(df, mapping)
+    precheck_issues = precheck_df[precheck_df["Severity"] != "OK"]
+    precheck_errors = precheck_df[precheck_df["Severity"] == "ERROR"]
+    precheck_warnings = precheck_df[precheck_df["Severity"] == "WARNING"]
+    suggested_fix_count = int((precheck_df["Suggested Postal Code"] != "").sum())
+
+    st.subheader(tr(lang, "precheck"))
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric(tr(lang, "records"), len(df))
+    c2.metric("OK", int((precheck_df["Severity"] == "OK").sum()))
+    c3.metric("Warnings", len(precheck_warnings))
+    c4.metric(tr(lang, "invalid"), len(precheck_errors))
+    c5.metric("Postal fixes", suggested_fix_count)
+    if len(precheck_issues):
+        st.dataframe(precheck_issues.head(100), use_container_width=True)
+    if suggested_fix_count:
+        st.download_button(
+            "Download input with postal-code fixes",
+            data=make_fixed_input_download(df, mapping),
+            file_name=f"fixed_input_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+    valid_addresses: dict[int, str] = {}
+    precheck_messages: dict[int, str | None] = {}
+    for index, row in df.iterrows():
+        severity, message, _suggested_fix = precheck_row(row, mapping)
+        precheck_messages[index] = message
+        if severity != "ERROR":
+            valid_addresses[index] = cache_address_for_validation(row, mapping)
+
+    cache_map = get_cached_results(provider, list(valid_addresses.values()))
+    cached_records = sum(1 for address in valid_addresses.values() if address in cache_map)
+    unique_addresses_to_call = {address for address in valid_addresses.values() if address not in cache_map}
+    records_to_call = len(unique_addresses_to_call)
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric(tr(lang, "cached"), cached_records)
+    m2.metric(tr(lang, "to_api"), records_to_call)
+    m3.metric(tr(lang, "credits"), records_to_call)
+    m4.metric("Cache file", CACHE_PATH.name)
+    if records_to_call > 3000:
+        st.warning(tr(lang, "warning_3000"))
+
+    st.subheader(tr(lang, "settings"))
+    pcol1, pcol2, pcol3, pcol4 = st.columns(4)
+    max_api_records = pcol1.number_input("Max API calls this session", min_value=0, value=2900, step=100)
+    delay_seconds = pcol2.number_input("Minimum request interval (s)", min_value=0.25, value=0.25, step=0.05, format="%.2f")
+    ok_threshold_m = pcol3.number_input("OK max distance (m)", min_value=0.0, value=50.0, step=10.0)
+    check_threshold_m = pcol4.number_input("CHECK max distance (m)", min_value=0.0, value=250.0, step=10.0)
+
+    rcol1, rcol2, rcol3 = st.columns(3)
+    min_ok_confidence = rcol1.number_input("Minimum OK confidence", min_value=0.0, max_value=1.0, value=0.8, step=0.05)
+    medium_confidence_min = rcol2.number_input("Medium confidence from", min_value=0.0, max_value=1.0, value=0.5, step=0.05)
+    medium_confidence_max = rcol3.number_input("Medium confidence to", min_value=0.0, max_value=1.0, value=0.8, step=0.05)
+    ok_match_types = st.multiselect(
+        "Accepted match types for OK",
+        sorted(OK_MATCH_TYPES),
+        default=sorted(OK_MATCH_TYPES),
+    )
+
+    if check_threshold_m < ok_threshold_m:
+        st.error("CHECK distance must be greater than or equal to OK distance.")
+        return
+
+    rules = ValidationRules(
+        ok_distance_m=ok_threshold_m,
+        check_distance_m=check_threshold_m,
+        min_ok_confidence=min_ok_confidence,
+        medium_confidence_min=medium_confidence_min,
+        medium_confidence_max=medium_confidence_max,
+        ok_match_types=set(ok_match_types),
+    )
+
+    if st.button(tr(lang, "start"), type="primary"):
+        if not api_key and records_to_call > 0 and max_api_records > 0:
+            st.error(tr(lang, "need_key"))
+            return
+
+        result_df = df.copy()
+        for column in RESULT_COLUMNS:
+            if column not in result_df.columns:
+                result_df[column] = None
+
+        progress_bar = st.progress(0)
+        status_box = st.empty()
+        counters_box = st.empty()
+        counters = {"processed": 0, "from_cache": 0, "called_api": 0, "errors": 0, "remaining": records_to_call}
+        stop_processing = False
+        update_every = 10
+
+        with requests.Session() as session:
+            for position, (index, row) in enumerate(result_df.iterrows(), start=1):
+                severity, precheck_message, _suggested_fix = precheck_row(row, mapping)
+                if severity == "ERROR":
+                    result = GeocodeResult(processed_at=utc_now_iso(), error=precheck_message)
+                    counters["errors"] += 1
+                    for column, value in result_to_columns(
+                        provider,
+                        result,
+                        None,
+                        None,
+                        precheck_message,
+                        rules,
+                    ).items():
+                        result_df.at[index, column] = value
+                    counters["processed"] += 1
+                else:
+                    original_lat = as_float(mapped_value(row, mapping, "latitude"))
+                    original_lon = as_float(mapped_value(row, mapping, "longitude"))
+                    normalized_address = cache_address_for_validation(row, mapping)
+                    original_address = fixed_address_display(row, mapping)
+                    cached_result = cache_map.get(normalized_address)
+                    api_elapsed_seconds = None
+
+                    if cached_result is not None:
+                        result = cached_result
+                        counters["from_cache"] += 1
+                    elif counters["called_api"] >= max_api_records:
+                        result = None
+                    else:
+                        api_started = time.perf_counter()
+                        result = call_provider(
+                            provider,
+                            row,
+                            mapping,
+                            original_address,
+                            api_key,
+                            session,
+                            int(timeout_seconds),
+                        )
+                        api_elapsed_seconds = time.perf_counter() - api_started
+                        if should_cache_result(result):
+                            save_cache_result(provider, normalized_address, original_address, result)
+                            cache_map[normalized_address] = replace(
+                                result,
+                                from_cache=True,
+                                no_match=result.no_match or result.api_lat is None or result.api_lon is None,
+                            )
+                            counters["remaining"] = max(counters["remaining"] - 1, 0)
+                        counters["called_api"] += 1
+                        if result.error:
+                            counters["errors"] += 1
+                        if result.error and ("limit exceeded" in result.error.lower() or "invalid" in result.error.lower()):
+                            stop_processing = True
+
+                    if result is None:
+                        result_df.at[index, "Error"] = "Not processed in this session; increase the session limit or continue later"
+                    else:
+                        for column, value in result_to_columns(
+                            provider,
+                            result,
+                            original_lat,
+                            original_lon,
+                            precheck_message,
+                            rules,
+                        ).items():
+                            result_df.at[index, column] = value
+                        counters["processed"] += 1
+
+                    if result is not None and cached_result is None and api_elapsed_seconds is not None and not stop_processing:
+                        time.sleep(max(float(delay_seconds) - api_elapsed_seconds, 0))
+
+                if position % update_every == 0 or position == len(result_df) or stop_processing:
+                    progress_bar.progress(min(position / len(result_df), 1.0))
+                    counters_box.write(
+                        {
+                            "processed": counters["processed"],
+                            "from cache": counters["from_cache"],
+                            "called API": counters["called_api"],
+                            "errors": counters["errors"],
+                            "remaining": counters["remaining"],
+                        }
+                    )
+
+                if stop_processing:
+                    status_box.error(tr(lang, "stopped"))
+                    break
+
+        if not stop_processing:
+            status_box.success(tr(lang, "done"))
+
+        st.subheader("Results")
+        st.dataframe(result_df, use_container_width=True)
+        st.download_button(
+            tr(lang, "download"),
+            data=make_excel_download(result_df, precheck_df),
+            file_name=f"geocoding_validation_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+
+if __name__ == "__main__":
+    main()
