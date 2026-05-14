@@ -8,11 +8,13 @@ import re
 import sqlite3
 import sys
 import time
+import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
+from xml.sax.saxutils import escape as xml_escape
 
 import pandas as pd
 import requests
@@ -28,7 +30,15 @@ def get_base_dir() -> Path:
     return Path(__file__).resolve().parent
 
 
+def get_resource_path(relative_path: str) -> Path:
+    bundle_dir = getattr(sys, "_MEIPASS", None)
+    if bundle_dir:
+        return Path(bundle_dir) / relative_path
+    return get_base_dir() / relative_path
+
+
 CACHE_PATH = get_base_dir() / "geoapify_cache.sqlite"
+XML_TEMPLATE_PATH = get_resource_path("docs/change_shipping_locations.xml")
 GEOAPIFY_URL = "https://api.geoapify.com/v1/geocode/search"
 GOOGLE_URL = "https://maps.googleapis.com/maps/api/geocode/json"
 HERE_URL = "https://geocode.search.hereapi.com/v1/geocode"
@@ -147,7 +157,7 @@ OK_MATCH_TYPES = {
 
 TRANSLATIONS = {
     "en": {
-        "title": "Geocoding Coordinate Validator 2.0",
+        "title": "Geocoding Coordinate Validator 2.1",
         "caption": "Validate coordinates from XLSX, CSV, or JSON with provider-aware cache.",
         "language": "Language",
         "provider": "Geocoding provider",
@@ -171,7 +181,7 @@ TRANSLATIONS = {
         "file_help": "Upload a file to preview data and configure mapping.",
     },
     "pl": {
-        "title": "Walidator Wspolrzednych 2.0",
+        "title": "Walidator Wspolrzednych 2.1",
         "caption": "Walidacja wspolrzednych z XLSX, CSV albo JSON z cache per provider API.",
         "language": "Jezyk",
         "provider": "Provider geocodingu",
@@ -287,8 +297,8 @@ def suggested_postal_code_fix(country: str, postal_code: Any) -> str | None:
     if country == "PL":
         if len(digits) == 5 and compact != digits:
             return digits
-        if len(digits) == 4:
-            return f"0{digits}"
+        if 1 <= len(digits) < 5:
+            return digits.zfill(5)
     rule = EUROPE_POSTAL_RULES.get(country)
     if rule and compact and re.fullmatch(rule["pattern"], compact):
         return compact if compact != code else None
@@ -481,6 +491,30 @@ def init_cache() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS validation_sessions (
+                session_id TEXT PRIMARY KEY,
+                project_name TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                source_file TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS validation_session_rows (
+                session_id TEXT NOT NULL,
+                row_number INTEGER NOT NULL,
+                row_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (session_id, row_number),
+                FOREIGN KEY (session_id) REFERENCES validation_sessions(session_id)
+            )
+            """
+        )
         old_exists = conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='geocode_cache'"
         ).fetchone()
@@ -520,6 +554,77 @@ def init_cache() -> None:
                 """
             )
         conn.commit()
+
+
+def slugify(value: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", value.strip().lower())
+    return slug.strip("-") or "project"
+
+
+def new_session_id(project_name: str) -> str:
+    return f"{slugify(project_name)}-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+
+
+def upsert_validation_session(session_id: str, project_name: str, provider: str, source_file: str | None) -> None:
+    now = utc_now_iso()
+    with sqlite3.connect(CACHE_PATH) as conn:
+        conn.execute(
+            """
+            INSERT INTO validation_sessions (session_id, project_name, provider, source_file, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(session_id) DO UPDATE SET
+                project_name = excluded.project_name,
+                provider = excluded.provider,
+                source_file = excluded.source_file,
+                updated_at = excluded.updated_at
+            """,
+            (session_id, project_name, provider, source_file, now, now),
+        )
+        conn.commit()
+
+
+def save_validation_session_row(session_id: str, row_number: int, row_data: dict[str, Any]) -> None:
+    safe_row = {
+        key: (None if pd.isna(value) else value)
+        for key, value in row_data.items()
+    }
+    with sqlite3.connect(CACHE_PATH) as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO validation_session_rows (session_id, row_number, row_json, updated_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (session_id, row_number, json.dumps(safe_row, ensure_ascii=False), utc_now_iso()),
+        )
+        conn.commit()
+
+
+def list_validation_sessions() -> list[dict[str, Any]]:
+    with sqlite3.connect(CACHE_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            """
+            SELECT session_id, project_name, provider, source_file, created_at, updated_at
+            FROM validation_sessions
+            ORDER BY updated_at DESC
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def load_validation_session_results(session_id: str) -> pd.DataFrame:
+    with sqlite3.connect(CACHE_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            """
+            SELECT row_json
+            FROM validation_session_rows
+            WHERE session_id = ?
+            ORDER BY row_number
+            """,
+            (session_id,),
+        ).fetchall()
+    return pd.DataFrame([json.loads(row["row_json"]) for row in rows])
 
 
 def row_to_geocode_result(row: sqlite3.Row) -> GeocodeResult:
@@ -912,8 +1017,141 @@ def make_fixed_input_download(df: pd.DataFrame, mapping: dict[str, str | None]) 
     return buffer.getvalue()
 
 
+def format_coord_for_xml(value: Any) -> str:
+    number = as_float(value)
+    if number is None:
+        return ""
+    return f"{number:.4f}"
+
+
+def build_data_worksheet_xml(rows: list[dict[str, str]]) -> str:
+    expanded_row_count = max(len(rows) + 1, 2)
+    row_xml = [
+        '   <Row ss:AutoFitHeight="0" ss:Height="32.25" ss:StyleID="s64">',
+        '    <Cell ss:StyleID="s65"><Data ss:Type="String">Type</Data><NamedCell',
+        '      ss:Name="_FilterDatabase"/></Cell>',
+        '    <Cell ss:StyleID="s65"><Data ss:Type="String">Location ID</Data><NamedCell',
+        '      ss:Name="_FilterDatabase"/></Cell>',
+        '    <Cell ss:StyleID="s65"><Data ss:Type="String">Latitude</Data><NamedCell',
+        '      ss:Name="_FilterDatabase"/></Cell>',
+        '    <Cell ss:StyleID="s65"><Data ss:Type="String">Longitude</Data><NamedCell',
+        '      ss:Name="_FilterDatabase"/></Cell>',
+        "   </Row>",
+    ]
+    for row in rows:
+        row_xml.extend(
+            [
+                '   <Row ss:AutoFitHeight="0" ss:StyleID="s63">',
+                f'    <Cell ss:StyleID="s66"><Data ss:Type="String">{xml_escape(row["Type"])}</Data></Cell>',
+                f'    <Cell ss:StyleID="s66"><Data ss:Type="String">{xml_escape(row["Location ID"])}</Data></Cell>',
+                f'    <Cell ss:StyleID="s66"><Data ss:Type="String">{xml_escape(row["Latitude"])}</Data></Cell>',
+                f'    <Cell ss:StyleID="s66"><Data ss:Type="String">{xml_escape(row["Longitude"])}</Data></Cell>',
+                "   </Row>",
+            ]
+        )
+    if not rows:
+        row_xml.extend(
+            [
+                '   <Row ss:AutoFitHeight="0">',
+                '    <Cell ss:Index="2" ss:StyleID="s66"/>',
+                "   </Row>",
+            ]
+        )
+
+    return f""" <Worksheet ss:Name="Data">
+  <Names>
+   <NamedRange ss:Name="_FilterDatabase" ss:RefersTo="=Data!R1C1:R1C4"
+    ss:Hidden="1"/>
+  </Names>
+  <Table ss:ExpandedColumnCount="4" ss:ExpandedRowCount="{expanded_row_count}" x:FullColumns="1"
+   x:FullRows="1" ss:StyleID="s63" ss:DefaultColumnWidth="63"
+   ss:DefaultRowHeight="15">
+   <Column ss:StyleID="s63" ss:Width="27.75"/>
+   <Column ss:StyleID="s63" ss:Width="364.5"/>
+   <Column ss:StyleID="s63" ss:AutoFitWidth="0" ss:Width="73.5"/>
+   <Column ss:StyleID="s63" ss:AutoFitWidth="0" ss:Width="84"/>
+{chr(10).join(row_xml)}
+  </Table>
+  <WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel">
+   <PageSetup>
+    <Header x:Margin="0.3"/>
+    <Footer x:Margin="0.3"/>
+    <PageMargins x:Bottom="0.75" x:Left="0.7" x:Right="0.7" x:Top="0.75"/>
+   </PageSetup>
+   <Unsynced/>
+   <Print>
+    <ValidPrinterInfo/>
+    <HorizontalResolution>600</HorizontalResolution>
+    <VerticalResolution>600</VerticalResolution>
+   </Print>
+   <Selected/>
+   <FreezePanes/>
+   <FrozenNoSplit/>
+   <SplitHorizontal>1</SplitHorizontal>
+   <TopRowBottomPane>1</TopRowBottomPane>
+   <ActivePane>2</ActivePane>
+   <Panes>
+    <Pane>
+     <Number>3</Number>
+    </Pane>
+    <Pane>
+     <Number>2</Number>
+     <ActiveRow>8</ActiveRow>
+     <ActiveCol>2</ActiveCol>
+    </Pane>
+   </Panes>
+   <ProtectObjects>False</ProtectObjects>
+   <ProtectScenarios>False</ProtectScenarios>
+  </WorksheetOptions>
+  <AutoFilter x:Range="R1C1:R{expanded_row_count}C4" xmlns="urn:schemas-microsoft-com:office:excel">
+  </AutoFilter>
+ </Worksheet>"""
+
+
+def make_change_shipping_location_xml(result_df: pd.DataFrame, location_id_column: str | None) -> bytes:
+    if not XML_TEMPLATE_PATH.exists():
+        raise FileNotFoundError(f"XML template not found: {XML_TEMPLATE_PATH}")
+    if not location_id_column or location_id_column not in result_df.columns:
+        raise ValueError("Location ID column is required for XML export")
+
+    allowed_statuses = {"OK", "CHECK", "SKIPPED_ALREADY_PROCESSED"}
+    rows: list[dict[str, str]] = []
+    for _, row in result_df.iterrows():
+        status = as_text(row.get("Validation Status"))
+        if status not in allowed_statuses:
+            continue
+        lat = format_coord_for_xml(row.get("API Latitude"))
+        lon = format_coord_for_xml(row.get("API Longitude"))
+        location_id = as_text(row.get(location_id_column))
+        if not location_id or not lat or not lon:
+            continue
+        rows.append({"Type": "H", "Location ID": location_id, "Latitude": lat, "Longitude": lon})
+
+    template = XML_TEMPLATE_PATH.read_text(encoding="utf-8")
+    replacement = build_data_worksheet_xml(rows)
+    updated = re.sub(
+        r' <Worksheet ss:Name="Data">.*?</Worksheet>',
+        replacement,
+        template,
+        count=1,
+        flags=re.DOTALL,
+    )
+    return updated.encode("utf-8")
+
+
+def guess_location_id_column(df: pd.DataFrame) -> str | None:
+    for column in df.columns:
+        normalized = normalize_col_name(column)
+        if normalized in {"location id", "location_id", "loc id", "site id"}:
+            return column
+    for column in df.columns:
+        if "location" in normalize_col_name(column) and "id" in normalize_col_name(column):
+            return column
+    return None
+
+
 def main() -> None:
-    st.set_page_config(page_title="Geocoding Coordinate Validator 2.0", layout="wide")
+    st.set_page_config(page_title="Geocoding Coordinate Validator 2.1", layout="wide")
     init_cache()
 
     lang = st.sidebar.selectbox("Language / Jezyk", ["en", "pl"], format_func=lambda code: "English" if code == "en" else "Polski")
@@ -927,6 +1165,39 @@ def main() -> None:
     )
     api_key = st.sidebar.text_input(tr(lang, "api_key"), type="password")
     timeout_seconds = st.sidebar.number_input("API timeout (s)", min_value=5, value=20, step=5)
+    project_name = st.sidebar.text_input("Project / session name", value="default-project")
+    if "current_session_id" not in st.session_state:
+        st.session_state["current_session_id"] = new_session_id(project_name)
+    if st.sidebar.button("Create new session"):
+        st.session_state["current_session_id"] = new_session_id(project_name)
+    session_id = st.sidebar.text_input("Session ID", key="current_session_id")
+
+    sessions = list_validation_sessions()
+    if sessions:
+        session_labels = [""] + [
+            f"{item['project_name']} | {item['session_id']} | {item['updated_at']}"
+            for item in sessions
+        ]
+        selected_session_label = st.sidebar.selectbox("Load previous session export", session_labels)
+        if selected_session_label:
+            selected_index = session_labels.index(selected_session_label) - 1
+            selected_session = sessions[selected_index]
+            previous_df = load_validation_session_results(selected_session["session_id"])
+            if not previous_df.empty:
+                st.sidebar.download_button(
+                    "Download previous session Excel",
+                    data=make_excel_download(previous_df, pd.DataFrame()),
+                    file_name=f"validation_{selected_session['session_id']}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+                previous_location_id_column = guess_location_id_column(previous_df)
+                if previous_location_id_column:
+                    st.sidebar.download_button(
+                        "Download previous session XML",
+                        data=make_change_shipping_location_xml(previous_df, previous_location_id_column),
+                        file_name=f"change_shipping_location_{datetime.now().strftime('%Y%m%d')}.xml",
+                        mime="application/xml",
+                    )
 
     uploaded_file = st.file_uploader(tr(lang, "upload"), type=["xlsx", "xlsm", "xls", "csv", "json"])
     if uploaded_file is None:
@@ -941,6 +1212,8 @@ def main() -> None:
 
     st.subheader(tr(lang, "preview"))
     st.dataframe(df.head(20), use_container_width=True)
+    if st.checkbox("Edit input data before pre-check (manual lat/lon or postal fixes)"):
+        df = st.data_editor(df, use_container_width=True, num_rows="fixed", height=420)
 
     guessed_mapping = guess_column_mapping(df)
     st.subheader(tr(lang, "mapping"))
@@ -1046,6 +1319,7 @@ def main() -> None:
         if not api_key and records_to_call > 0 and max_api_records > 0:
             st.error(tr(lang, "need_key"))
             return
+        upsert_validation_session(session_id, project_name, provider, uploaded_file.name)
 
         result_df = df.copy()
         for column in RESULT_COLUMNS:
@@ -1131,6 +1405,8 @@ def main() -> None:
                     if result is not None and cached_result is None and api_elapsed_seconds is not None and not stop_processing:
                         time.sleep(max(float(delay_seconds) - api_elapsed_seconds, 0))
 
+                save_validation_session_row(session_id, int(position), result_df.loc[index].to_dict())
+
                 if position % update_every == 0 or position == len(result_df) or stop_processing:
                     progress_bar.progress(min(position / len(result_df), 1.0))
                     counters_box.write(
@@ -1158,6 +1434,19 @@ def main() -> None:
             file_name=f"geocoding_validation_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
+        location_id_column = mapping.get("location_id") or guess_location_id_column(result_df)
+        if location_id_column:
+            try:
+                st.download_button(
+                    "Create change_shipping_location(datestamp).xml",
+                    data=make_change_shipping_location_xml(result_df, location_id_column),
+                    file_name=f"change_shipping_location_{datetime.now().strftime('%Y%m%d')}.xml",
+                    mime="application/xml",
+                )
+            except Exception as exc:
+                st.error(f"XML export unavailable: {exc}")
+        else:
+            st.warning("Map Location ID to enable change_shipping_location XML export.")
 
 
 if __name__ == "__main__":

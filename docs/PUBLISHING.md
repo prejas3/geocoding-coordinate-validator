@@ -67,7 +67,7 @@ Build locally:
 
 ```powershell
 .venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe -m PyInstaller --clean --noconfirm --onefile --name GeoapifyValidator --add-data "app.py;." --collect-all streamlit launcher.py
+.venv\Scripts\python.exe -m PyInstaller --clean --noconfirm --onefile --name GeoapifyValidator --add-data "app.py;." --add-data "docs/change_shipping_locations.xml;docs" --collect-all streamlit launcher.py
 ```
 
 Then copy:

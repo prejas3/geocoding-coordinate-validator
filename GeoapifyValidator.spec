@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('app.py', '.')]
+datas = [('app.py', '.'), ('docs/change_shipping_locations.xml', 'docs')]
 binaries = []
 hiddenimports = []
 tmp_ret = collect_all('streamlit')

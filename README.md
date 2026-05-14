@@ -1,4 +1,4 @@
-# Geocoding Coordinate Validator 2.0
+# Geocoding Coordinate Validator 2.1
 
 Streamlit app for validating geographic coordinates from XLSX, CSV, or JSON files with a local SQLite cache and interchangeable geocoding providers.
 
@@ -21,6 +21,11 @@ Streamlit app for validating geographic coordinates from XLSX, CSV, or JSON file
 - Allows custom OK/CHECK/BAD distance thresholds and match/confidence rules.
 - UI language selector: English by default, Polish available.
 - Exports validation results and pre-check report to Excel.
+- Supports project/session IDs so exports can be limited to one project or validation stage.
+- Stores validation session rows separately from the geocoding cache.
+- Allows loading and exporting previous sessions.
+- Allows manual input editing before pre-check, useful for missing latitude/longitude values.
+- Can generate `change_shipping_location_YYYYMMDD.xml` from validated API coordinates.
 
 ## Input Data
 
@@ -108,7 +113,7 @@ On Windows:
 
 ```powershell
 .venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe -m PyInstaller --onefile --name GeoapifyValidator --add-data "app.py;." --collect-all streamlit launcher.py
+.venv\Scripts\python.exe -m PyInstaller --onefile --name GeoapifyValidator --add-data "app.py;." --add-data "docs/change_shipping_locations.xml;docs" --collect-all streamlit launcher.py
 ```
 
 The executable is created at:
@@ -144,6 +149,54 @@ Version 2.0 uses a provider-aware cache table:
 - `error`
 
 Existing v1 Geoapify cache rows are migrated automatically into the v2 table with provider `geoapify`.
+
+## Sessions and Projects
+
+Version 2.1 separates provider cache from validation sessions.
+
+The provider cache is still shared and prevents repeated paid API calls for the same provider/address.
+
+Validation results are stored per `Session ID`. This means you can validate multiple projects or multiple stages of the same project while keeping exports scoped to the chosen session.
+
+In the sidebar:
+
+1. Enter a project/session name.
+2. Use the generated `Session ID` or click **Create new session**.
+3. Run validation.
+4. Download exports from the current session.
+
+You can also load previous sessions from the sidebar and export their saved results later.
+
+## Manual Data Editing
+
+Use **Edit input data before pre-check** to manually fill or correct source data before validation.
+
+This is useful when input rows have missing `Latitude` or `Longitude` values and you want to provide them manually before the Haversine comparison.
+
+## XML Export
+
+Version 2.1 can create:
+
+```text
+change_shipping_location_YYYYMMDD.xml
+```
+
+The XML is generated from the template:
+
+```text
+docs/change_shipping_locations.xml
+```
+
+Only the `Data` worksheet is regenerated. The `Info` and `Mapping` worksheets are preserved from the template.
+
+The `Data` worksheet contains:
+
+- `Type`: always `H`
+- `Location ID`: from the mapped input data
+- `Latitude`: API latitude rounded to 4 decimal places
+- `Longitude`: API longitude rounded to 4 decimal places
+
+All generated `Data` cells are written as text values in Excel XML format.
 
 ## Statuses
 
