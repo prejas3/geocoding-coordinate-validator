@@ -53,6 +53,14 @@ PROVIDERS = {
     "trimble": "Trimble Maps / PC*MILER",
 }
 
+PROVIDER_STATUS = {
+    "geoapify": {"status": "available", "note": "Verified in this app"},
+    "google": {"status": "not available now", "note": "Connector exists, but production behavior has not been verified"},
+    "here": {"status": "not available now", "note": "Connector exists, but production behavior has not been verified"},
+    "mapbox": {"status": "not available now", "note": "Connector exists, but production behavior has not been verified"},
+    "trimble": {"status": "not available now", "note": "Requires customer PC*MILER / Trimble Maps API access and verification"},
+}
+
 POSTAL_FORMATS = {
     "standard": "Standard country format",
     "compact": "Compact / no separators",
@@ -69,6 +77,9 @@ RESULT_COLUMNS = [
     "API Match Type",
     "Distance Meters",
     "Validation Status",
+    "Original Maps URL",
+    "API Maps URL",
+    "Compare Maps URL",
     "Processed At",
     "Precheck",
     "Error",
@@ -242,7 +253,7 @@ OK_MATCH_TYPES = {
 
 TRANSLATIONS = {
     "en": {
-        "title": "Geocoding Coordinate Validator 2.3",
+        "title": "Geocoding Coordinate Validator 2.5",
         "caption": "Validate coordinates from XLSX, CSV, or JSON with provider-aware cache.",
         "language": "Language",
         "provider": "Geocoding provider",
@@ -266,7 +277,7 @@ TRANSLATIONS = {
         "file_help": "Upload a file to preview data and configure mapping.",
     },
     "pl": {
-        "title": "Walidator Wspolrzednych 2.3",
+        "title": "Walidator Wspolrzednych 2.5",
         "caption": "Walidacja wspolrzednych z XLSX, CSV albo JSON z cache per provider API.",
         "language": "Jezyk",
         "provider": "Provider geocodingu",
@@ -322,6 +333,11 @@ def tr(lang: str, key: str) -> str:
     return TRANSLATIONS.get(lang, TRANSLATIONS["en"]).get(key, TRANSLATIONS["en"].get(key, key))
 
 
+def provider_label(provider: str) -> str:
+    status = PROVIDER_STATUS.get(provider, {}).get("status", "not available now")
+    return f"{PROVIDERS.get(provider, provider)} - {status}"
+
+
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
@@ -350,6 +366,119 @@ def as_float(value: Any) -> float | None:
         return float(str(value).replace(",", ".").strip())
     except (TypeError, ValueError):
         return None
+
+
+def google_maps_point_url(lat: float | None, lon: float | None) -> str:
+    if lat is None or lon is None:
+        return ""
+    return f"https://www.google.com/maps/search/?api=1&query={lat:.7f},{lon:.7f}"
+
+
+def google_maps_compare_url(
+    original_lat: float | None,
+    original_lon: float | None,
+    api_lat: float | None,
+    api_lon: float | None,
+) -> str:
+    if original_lat is None or original_lon is None or api_lat is None or api_lon is None:
+        return ""
+    return f"https://www.google.com/maps/dir/{original_lat:.7f},{original_lon:.7f}/{api_lat:.7f},{api_lon:.7f}"
+
+
+def format_distance(value: Any) -> str:
+    distance = as_float(value)
+    if distance is None:
+        return ""
+    if abs(distance) >= 1000:
+        return f"{distance / 1000:,.1f} km"
+    return f"{distance:,.1f} m"
+
+
+def filter_dataframe_text(df: pd.DataFrame, query: str, columns: list[str] | None = None) -> pd.DataFrame:
+    query = query.strip().lower()
+    if not query or df.empty:
+        return df
+    search_columns = [column for column in (columns or list(df.columns)) if column in df.columns]
+    if not search_columns:
+        return df
+    text = df[search_columns].fillna("").astype(str).agg(" ".join, axis=1).str.lower()
+    return df[text.str.contains(re.escape(query), na=False)]
+
+
+def result_display_dataframe(result_df: pd.DataFrame) -> pd.DataFrame:
+    display_df = result_df.copy()
+    if "Distance Meters" in display_df.columns:
+        display_df["Distance"] = display_df["Distance Meters"].apply(format_distance)
+    if "Original Maps URL" in display_df.columns:
+        display_df["Original map"] = display_df["Original Maps URL"]
+    if "API Maps URL" in display_df.columns:
+        display_df["API map"] = display_df["API Maps URL"]
+    if "Compare Maps URL" in display_df.columns:
+        display_df["Compare"] = display_df["Compare Maps URL"]
+    priority_columns = [
+        "Validation Status",
+        "Distance",
+        "Location ID",
+        "API Provider",
+        "Compare",
+        "Original map",
+        "API map",
+        "Latitude",
+        "Longitude",
+        "API Latitude",
+        "API Longitude",
+        "API Address",
+        "API Confidence",
+        "API Match Type",
+        "Precheck",
+        "Error",
+    ]
+    hidden_helper_columns = {"Distance Meters", "Compare Maps URL", "Original Maps URL", "API Maps URL"}
+    ordered = [column for column in priority_columns if column in display_df.columns]
+    ordered.extend([column for column in display_df.columns if column not in ordered and column not in hidden_helper_columns])
+    return display_df[ordered]
+
+
+def style_result_rows(df: pd.DataFrame) -> pd.io.formats.style.Styler:
+    status_colors = {
+        "OK": "background-color: #166534; color: #ffffff; font-weight: 700",
+        "CHECK": "background-color: #a16207; color: #ffffff; font-weight: 700",
+        "BAD": "background-color: #991b1b; color: #ffffff; font-weight: 700",
+        "ERROR": "background-color: #7f1d1d; color: #ffffff; font-weight: 700",
+        "NO_MATCH": "background-color: #4c1d95; color: #ffffff; font-weight: 700",
+        "SKIPPED_ALREADY_PROCESSED": "background-color: #1d4ed8; color: #ffffff; font-weight: 700",
+    }
+
+    def style_cell(value: Any) -> str:
+        return status_colors.get(as_text(value), "")
+
+    styler = df.style
+    if "Validation Status" in df.columns:
+        styler = styler.map(style_cell, subset=["Validation Status"])
+    if "Distance" in df.columns:
+        def distance_style(value: Any) -> str:
+            text = as_text(value).replace(",", "")
+            if text.endswith(" km"):
+                distance = as_float(text.replace(" km", "")) * 1000 if as_float(text.replace(" km", "")) is not None else None
+            else:
+                distance = as_float(text.replace(" m", ""))
+            if distance is None:
+                return ""
+            if distance <= 50:
+                return "background-color: #14532d; color: #ffffff; font-weight: 700"
+            if distance <= 250:
+                return "background-color: #854d0e; color: #ffffff; font-weight: 700"
+            return "background-color: #991b1b; color: #ffffff; font-weight: 700"
+
+        styler = styler.map(distance_style, subset=["Distance"])
+    return styler
+
+
+def result_summary(result_df: pd.DataFrame) -> dict[str, int]:
+    if "Validation Status" not in result_df.columns:
+        return {}
+    counts = result_df["Validation Status"].fillna("").astype(str).value_counts().to_dict()
+    return {status: int(counts.get(status, 0)) for status in ["OK", "CHECK", "BAD", "ERROR", "NO_MATCH", "SKIPPED_ALREADY_PROCESSED"]}
 
 
 def normalize_country(value: Any) -> str:
@@ -644,7 +773,9 @@ def build_precheck(df: pd.DataFrame, mapping: dict[str, str | None], postal_form
                 "Fixed Address": fixed_address_display(row, mapping, postal_format) if suggested_fix else "",
             }
         )
-    return pd.DataFrame(rows)
+    result = pd.DataFrame(rows)
+    result.index = df.index
+    return result
 
 
 def init_cache() -> None:
@@ -1227,6 +1358,9 @@ def result_to_columns(
         "API Match Type": result.match_type,
         "Distance Meters": round(distance, 2) if distance is not None else None,
         "Validation Status": determine_status(result, distance, rules),
+        "Original Maps URL": google_maps_point_url(original_lat, original_lon),
+        "API Maps URL": google_maps_point_url(result.api_lat, result.api_lon),
+        "Compare Maps URL": google_maps_compare_url(original_lat, original_lon, result.api_lat, result.api_lon),
         "Processed At": result.processed_at,
         "Precheck": precheck_message,
         "Error": result.error,
@@ -1388,7 +1522,7 @@ def guess_location_id_column(df: pd.DataFrame) -> str | None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="Geocoding Coordinate Validator 2.3", layout="wide")
+    st.set_page_config(page_title="Geocoding Coordinate Validator 2.5", layout="wide")
     init_cache()
 
     lang = st.sidebar.selectbox(
@@ -1400,130 +1534,153 @@ def main() -> None:
     st.title(tr(lang, "title"))
     st.caption(tr(lang, "caption"))
 
-    provider = st.sidebar.selectbox(
-        tr(lang, "provider"),
-        list(PROVIDERS.keys()),
-        format_func=lambda key: PROVIDERS[key],
-        help="Select which geocoding API will be called for addresses not already present in this provider cache.",
-    )
-    profiles = list_api_profiles(provider)
-    profile_names = [""] + [profile["profile_name"] for profile in profiles]
-    selected_profile = st.sidebar.selectbox(
-        "Local API profile",
-        profile_names,
-        format_func=lambda value: value or "-- no saved profile --",
-        help="Optional local profile saved in geoapify_cache.sqlite. Use it only on a trusted computer because the key is stored locally.",
-    )
-    if selected_profile and st.sidebar.button("Load selected API profile", help="Fills the API key field from the selected local profile."):
-        st.session_state[f"api_key_{provider}"] = load_api_profile_key(provider, selected_profile)
-        st.session_state[f"profile_name_{provider}"] = selected_profile
-        st.rerun()
-    api_key = st.sidebar.text_input(
-        tr(lang, "api_key"),
-        type="password",
-        key=f"api_key_{provider}",
-        help="API key is used for provider calls. It is saved only if you explicitly click Save local API profile.",
-    )
-    profile_name_key = f"profile_name_{provider}"
-    if profile_name_key not in st.session_state:
-        st.session_state[profile_name_key] = selected_profile or "default"
-    profile_name = st.sidebar.text_input(
-        "Profile name",
-        key=profile_name_key,
-        help="Name used to save or update this provider key locally.",
-    )
-    if st.sidebar.button("Save local API profile", help="Stores the current key locally in geoapify_cache.sqlite for this provider."):
-        if profile_name.strip() and api_key:
-            save_api_profile(provider, profile_name.strip(), api_key)
-            st.sidebar.success("API profile saved locally.")
-        else:
-            st.sidebar.warning("Enter both profile name and API key before saving.")
-    timeout_seconds = st.sidebar.number_input("API timeout (s)", min_value=5, value=20, step=5, help="Maximum wait time for a single provider response.")
-    if "project_name" not in st.session_state:
-        st.session_state["project_name"] = "default-project"
-    project_name = st.sidebar.text_input("Project / session name", key="project_name", help="Use a project or stage name so exports can be tied to one validation session.")
-    if "current_session_id" not in st.session_state:
-        st.session_state["current_session_id"] = new_session_id(project_name)
-    if st.sidebar.button("Create new session", help="Creates a new Session ID. Use this for a new client, project, or validation stage."):
-        st.session_state["current_session_id"] = new_session_id(project_name)
-        st.session_state.pop("last_result_df", None)
-        st.session_state.pop("last_precheck_df", None)
-    session_id = st.sidebar.text_input("Session ID", key="current_session_id", help="Results are stored under this ID and exports from previous sessions can be downloaded later.")
-
-    sessions = list_validation_sessions()
-    selected_previous_session: dict[str, Any] | None = None
-    if sessions:
-        session_labels = [""] + [
-            f"{item['project_name']} | {item['session_id']} | {item['updated_at']}"
-            for item in sessions
-        ]
-        selected_session_label = st.sidebar.selectbox(
-            "Previous sessions / projects",
-            session_labels,
-            key="previous_session_label",
-            help="Select a stored validation session by project name, Session ID, and last update time.",
+    with st.expander("1. Provider and API profile", expanded=True):
+        provider = st.selectbox(
+            tr(lang, "provider"),
+            list(PROVIDERS.keys()),
+            format_func=provider_label,
+            help="Geoapify is verified. Other providers are marked not available now until they are checked with real keys and production data.",
         )
-        if selected_session_label:
-            selected_index = session_labels.index(selected_session_label) - 1
-            selected_previous_session = sessions[selected_index]
-            if st.sidebar.button("Use as active session", help="Loads this previous Session ID and project name as the active session for continuing work."):
-                st.session_state["current_session_id"] = selected_previous_session["session_id"]
-                st.session_state["project_name"] = selected_previous_session["project_name"]
-                previous_df = load_validation_session_results(selected_previous_session["session_id"])
-                if not previous_df.empty:
-                    st.session_state["last_result_df"] = previous_df
-                    st.session_state["last_precheck_df"] = pd.DataFrame()
-                    st.session_state["last_session_id"] = selected_previous_session["session_id"]
-                    st.session_state["last_location_id_column"] = guess_location_id_column(previous_df)
+        provider_meta = PROVIDER_STATUS.get(provider, {})
+        if provider_meta.get("status") != "available":
+            st.warning(f"{PROVIDERS.get(provider, provider)} is marked as not available now. {provider_meta.get('note', '')}")
+        else:
+            st.success(provider_meta.get("note", "Provider available."))
+
+        profiles = list_api_profiles(provider)
+        profile_names = [""] + [profile["profile_name"] for profile in profiles]
+        profile_col1, profile_col2, profile_col3 = st.columns([1.2, 1.2, 1])
+        selected_profile = profile_col1.selectbox(
+            "Local API profile",
+            profile_names,
+            format_func=lambda value: value or "-- no saved profile --",
+            help="Optional local profile saved in geoapify_cache.sqlite. Use it only on a trusted computer because the key is stored locally.",
+        )
+        if selected_profile:
+            if profile_col2.button("Load selected API profile", help="Fills the API key field from the selected local profile."):
+                st.session_state[f"api_key_{provider}"] = load_api_profile_key(provider, selected_profile)
+                st.session_state[f"profile_name_{provider}"] = selected_profile
                 st.rerun()
+        else:
+            profile_col2.caption("Select a saved profile to load it.")
+        api_key = st.text_input(
+            tr(lang, "api_key"),
+            type="password",
+            key=f"api_key_{provider}",
+            help="API key is used for provider calls. It is saved only if you explicitly click Save local API profile.",
+        )
+        profile_name_key = f"profile_name_{provider}"
+        if profile_name_key not in st.session_state:
+            st.session_state[profile_name_key] = selected_profile or "default"
+        profile_name = profile_col3.text_input(
+            "Profile name",
+            key=profile_name_key,
+            help="Name used to save or update this provider key locally.",
+        )
+        if api_key:
+            if st.button("Save local API profile", help="Stores the current key locally in geoapify_cache.sqlite for this provider."):
+                if profile_name.strip():
+                    save_api_profile(provider, profile_name.strip(), api_key)
+                    st.success("API profile saved locally.")
+                else:
+                    st.warning("Enter profile name before saving.")
+        else:
+            st.caption("Enter an API key to enable saving a local profile.")
+        timeout_seconds = st.number_input("API timeout (s)", min_value=5, value=20, step=5, help="Maximum wait time for a single provider response.")
 
-    postal_format = st.sidebar.radio(
-        "Postal code format",
-        list(POSTAL_FORMATS.keys()),
-        format_func=lambda key: POSTAL_FORMATS[key],
-        horizontal=False,
-        help="Choose how postal-code fixes are written into API addresses and fixed input files. Compact removes spaces and hyphens, e.g. 00-123 becomes 00123.",
-    )
+    with st.expander("2. Project and session", expanded=True):
+        if "project_name" not in st.session_state:
+            st.session_state["project_name"] = "default-project"
+        session_col1, session_col2 = st.columns([1, 1])
+        project_name = session_col1.text_input("Project / session name", key="project_name", help="Use a project or stage name so exports can be tied to one validation session.")
+        if "current_session_id" not in st.session_state:
+            st.session_state["current_session_id"] = new_session_id(project_name)
+        if session_col2.button("Create new session", help="Creates a new Session ID. Use this for a new client, project, or validation stage."):
+            st.session_state["current_session_id"] = new_session_id(project_name)
+            st.session_state.pop("last_result_df", None)
+            st.session_state.pop("last_precheck_df", None)
+            st.rerun()
+        session_id = st.text_input("Session ID", key="current_session_id", help="Results are stored under this ID and exports from previous sessions can be downloaded later.")
 
-    if selected_previous_session:
-        previous_df = load_validation_session_results(selected_previous_session["session_id"])
-        with st.expander("Previous session export", expanded=True):
-            st.write(
-                f"Selected project: **{selected_previous_session['project_name']}**  \n"
-                f"Session ID: `{selected_previous_session['session_id']}`  \n"
-                f"Provider: **{PROVIDERS.get(selected_previous_session['provider'], selected_previous_session['provider'])}**"
+        sessions = list_validation_sessions()
+        selected_previous_session: dict[str, Any] | None = None
+        if sessions:
+            session_labels = [""] + [
+                f"{item['project_name']} | {item['session_id']} | {item['updated_at']}"
+                for item in sessions
+            ]
+            selected_session_label = st.selectbox(
+                "Previous sessions / projects",
+                session_labels,
+                key="previous_session_label",
+                help="Select a stored validation session by project name, Session ID, and last update time.",
             )
-            if previous_df.empty:
-                st.warning("This session exists but does not have saved rows yet.")
-            else:
-                pc1, pc2, pc3 = st.columns(3)
-                pc1.metric("Rows", len(previous_df))
-                pc2.metric("OK", int((previous_df.get("Validation Status", pd.Series(dtype=str)) == "OK").sum()))
-                pc3.metric("Updated", selected_previous_session["updated_at"])
-                st.dataframe(previous_df.head(50), use_container_width=True)
-                export_col1, export_col2 = st.columns(2)
-                export_col1.download_button(
-                    "Download selected session Excel",
-                    data=make_excel_download(previous_df, pd.DataFrame()),
-                    file_name=f"validation_{selected_previous_session['session_id']}.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    help="Downloads the rows saved under this Session ID only.",
-                )
-                previous_location_id_column = guess_location_id_column(previous_df)
-                if previous_location_id_column:
-                    export_col2.download_button(
-                        "Download selected session XML",
-                        data=make_change_shipping_location_xml(previous_df, previous_location_id_column),
-                        file_name=f"change_shipping_location_{datetime.now().strftime('%Y%m%d')}.xml",
-                        mime="application/xml",
-                        help="Creates XML from the selected previous session without calling any API.",
-                    )
+            if selected_session_label:
+                selected_index = session_labels.index(selected_session_label) - 1
+                selected_previous_session = sessions[selected_index]
+                if st.button("Use as active session", help="Loads this previous Session ID and project name as the active session for continuing work."):
+                    st.session_state["current_session_id"] = selected_previous_session["session_id"]
+                    st.session_state["project_name"] = selected_previous_session["project_name"]
+                    previous_df = load_validation_session_results(selected_previous_session["session_id"])
+                    if not previous_df.empty:
+                        st.session_state["last_result_df"] = previous_df
+                        st.session_state["last_precheck_df"] = pd.DataFrame()
+                        st.session_state["last_session_id"] = selected_previous_session["session_id"]
+                        st.session_state["last_location_id_column"] = guess_location_id_column(previous_df)
+                    st.rerun()
+        else:
+            selected_previous_session = None
+            st.caption("No previous sessions found yet.")
 
-    uploaded_file = st.file_uploader(
-        tr(lang, "upload"),
-        type=["xlsx", "xlsm", "xls", "csv", "json"],
-        help="Upload XLSX, CSV, or JSON. The next step maps your columns to the required address fields.",
-    )
+        if selected_previous_session:
+            previous_df = load_validation_session_results(selected_previous_session["session_id"])
+            with st.container():
+                st.write(
+                    f"Selected project: **{selected_previous_session['project_name']}**  \n"
+                    f"Session ID: `{selected_previous_session['session_id']}`  \n"
+                    f"Provider: **{PROVIDERS.get(selected_previous_session['provider'], selected_previous_session['provider'])}**"
+                )
+                if previous_df.empty:
+                    st.warning("This session exists but does not have saved rows yet.")
+                else:
+                    pc1, pc2, pc3 = st.columns(3)
+                    pc1.metric("Rows", len(previous_df))
+                    pc2.metric("OK", int((previous_df.get("Validation Status", pd.Series(dtype=str)) == "OK").sum()))
+                    pc3.metric("Updated", selected_previous_session["updated_at"])
+                    previous_search = st.text_input("Search selected session", help="Partial, case-insensitive search across the saved session.")
+                    st.dataframe(filter_dataframe_text(previous_df, previous_search).head(50), use_container_width=True)
+                    export_col1, export_col2 = st.columns(2)
+                    export_col1.download_button(
+                        "Download selected session Excel",
+                        data=make_excel_download(previous_df, pd.DataFrame()),
+                        file_name=f"validation_{selected_previous_session['session_id']}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        help="Downloads the rows saved under this Session ID only.",
+                    )
+                    previous_location_id_column = guess_location_id_column(previous_df)
+                    if previous_location_id_column:
+                        export_col2.download_button(
+                            "Download selected session XML",
+                            data=make_change_shipping_location_xml(previous_df, previous_location_id_column),
+                            file_name=f"change_shipping_location_{datetime.now().strftime('%Y%m%d')}.xml",
+                            mime="application/xml",
+                            help="Creates XML from the selected previous session without calling any API.",
+                        )
+
+    with st.expander("3. Input file", expanded=True):
+        postal_format = st.radio(
+            "Postal code format",
+            list(POSTAL_FORMATS.keys()),
+            format_func=lambda key: POSTAL_FORMATS[key],
+            horizontal=True,
+            help="Choose how postal-code fixes are written into API addresses and fixed input files. Compact removes spaces and hyphens, e.g. 00-123 becomes 00123.",
+        )
+
+        uploaded_file = st.file_uploader(
+            tr(lang, "upload"),
+            type=["xlsx", "xlsm", "xls", "csv", "json"],
+            help="Upload XLSX, CSV, or JSON. The next step maps your columns to the required address fields.",
+        )
     if uploaded_file is None:
         st.info(tr(lang, "file_help"))
         return
@@ -1534,32 +1691,38 @@ def main() -> None:
         st.error(str(exc))
         return
 
-    st.subheader(tr(lang, "preview"))
-    st.dataframe(df.head(20), use_container_width=True)
-    if st.checkbox(
-        "Edit input data before pre-check (manual lat/lon or postal fixes)",
-        help="Use this when coordinates are missing or when you want to manually correct values before validation. Changes are used for this session only unless you download a fixed file.",
-    ):
-        st.info("Edit cells below, then continue to mapping/pre-check. To keep postal-code fixes as a file, use the fixed XLSX/CSV download buttons shown in Pre-check.")
-        df = st.data_editor(df, use_container_width=True, num_rows="fixed", height=420)
+    with st.expander("3a. Preview and manual edits", expanded=True):
+        st.subheader(tr(lang, "preview"))
+        preview_search = st.text_input("Search preview", help="Partial, case-insensitive search across all input columns.")
+        preview_df = filter_dataframe_text(df, preview_search)
+        st.caption(f"Showing {min(50, len(preview_df))} of {len(preview_df)} matching rows.")
+        st.dataframe(preview_df.head(50), use_container_width=True)
+        if st.checkbox(
+            "Edit input data before pre-check (manual lat/lon or postal fixes)",
+            help="Use this when coordinates are missing or when you want to manually correct values before validation. Changes are used for this session only unless you download a fixed file.",
+        ):
+            st.info("Edit cells below, then continue to mapping/pre-check. To keep postal-code fixes as a file, use the fixed XLSX/CSV download buttons shown in Pre-check.")
+            df = st.data_editor(df, use_container_width=True, num_rows="fixed", height=420)
 
     guessed_mapping = guess_column_mapping(df)
-    st.subheader(tr(lang, "mapping"))
-    options = [""] + list(df.columns)
-    mapping: dict[str, str | None] = {}
-    mapping_columns = st.columns(4)
-    for offset, (field, config) in enumerate(CANONICAL_FIELDS.items()):
-        default = guessed_mapping.get(field)
-        index = options.index(default) if default in options else 0
-        with mapping_columns[offset % 4]:
-            mapping[field] = st.selectbox(
-                f"{config['label']}{' *' if config['required'] else ''}",
-                options,
-                index=index,
-                format_func=lambda value: value or "-- not mapped --",
-                key=f"mapping_{field}",
-                help=f"Map the input column that represents {config['label']}. Required fields are marked with *.",
-            ) or None
+    with st.expander("4. Column mapping", expanded=True):
+        st.subheader(tr(lang, "mapping"))
+        options = [""] + list(df.columns)
+        mapping: dict[str, str | None] = {}
+        mapping_columns = st.columns(4)
+        for offset, (field, config) in enumerate(CANONICAL_FIELDS.items()):
+            default = guessed_mapping.get(field)
+            index = options.index(default) if default in options else 0
+            label_suffix = " *" if config["required"] else " (optional; required only for XML)"
+            with mapping_columns[offset % 4]:
+                mapping[field] = st.selectbox(
+                    f"{config['label']}{label_suffix}",
+                    options,
+                    index=index,
+                    format_func=lambda value: value or "-- not mapped --",
+                    key=f"mapping_{field}",
+                    help=f"Map the input column that represents {config['label']}. Location ID is optional for validation but required for change_shipping_location XML.",
+                ) or None
 
     missing_required_mapping = [
         config["label"]
@@ -1570,58 +1733,61 @@ def main() -> None:
         st.warning(f"Map required fields: {', '.join(missing_required_mapping)}")
         return
 
-    precheck_df = build_precheck(df, mapping, postal_format)
-    precheck_issues = precheck_df[precheck_df["Severity"] != "OK"]
-    precheck_errors = precheck_df[precheck_df["Severity"] == "ERROR"]
-    precheck_warnings = precheck_df[precheck_df["Severity"] == "WARNING"]
-    suggested_fix_count = int((precheck_df["Suggested Postal Code"] != "").sum())
+    with st.expander("5. Pre-check", expanded=True):
+        precheck_df = build_precheck(df, mapping, postal_format)
+        precheck_issues = precheck_df[precheck_df["Severity"] != "OK"]
+        precheck_errors = precheck_df[precheck_df["Severity"] == "ERROR"]
+        precheck_warnings = precheck_df[precheck_df["Severity"] == "WARNING"]
+        suggested_fix_count = int((precheck_df["Suggested Postal Code"] != "").sum())
 
-    st.subheader(tr(lang, "precheck"))
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric(tr(lang, "records"), len(df))
-    c2.metric("OK", int((precheck_df["Severity"] == "OK").sum()))
-    c3.metric("Warnings", len(precheck_warnings))
-    c4.metric(tr(lang, "invalid"), len(precheck_errors))
-    c5.metric("Postal fixes", suggested_fix_count)
-    if len(precheck_issues):
-        st.caption("Pre-check issues are grouped by normalized country so non-Polish postal-code problems do not get hidden in long files.")
-        summary = (
-            precheck_issues.groupby(["Normalized Country", "Severity"], dropna=False)
-            .size()
-            .reset_index(name="Rows")
-            .sort_values(["Severity", "Normalized Country"])
-        )
-        st.dataframe(summary, use_container_width=True, hide_index=True)
+        st.subheader(tr(lang, "precheck"))
+        c1, c2, c3, c4, c5 = st.columns(5)
+        c1.metric(tr(lang, "records"), len(df))
+        c2.metric("OK", int((precheck_df["Severity"] == "OK").sum()))
+        c3.metric("Warnings", len(precheck_warnings))
+        c4.metric(tr(lang, "invalid"), len(precheck_errors))
+        c5.metric("Postal fixes", suggested_fix_count)
+        if len(precheck_issues):
+            st.caption("Pre-check issues are grouped by normalized country so non-Polish postal-code problems do not get hidden in long files.")
+            summary = (
+                precheck_issues.groupby(["Normalized Country", "Severity"], dropna=False)
+                .size()
+                .reset_index(name="Rows")
+                .sort_values(["Severity", "Normalized Country"])
+            )
+            st.dataframe(summary, use_container_width=True, hide_index=True)
 
-        filter_col1, filter_col2, filter_col3 = st.columns(3)
-        country_options = ["All"] + sorted(precheck_issues["Normalized Country"].dropna().astype(str).unique().tolist())
-        severity_options = ["All"] + sorted(precheck_issues["Severity"].dropna().astype(str).unique().tolist())
-        selected_issue_country = filter_col1.selectbox(
-            "Pre-check country filter",
-            country_options,
-            help="Filter issue rows by the normalized country code used for postal-code validation.",
-        )
-        selected_issue_severity = filter_col2.selectbox(
-            "Pre-check severity filter",
-            severity_options,
-            help="Show all issues, only ERROR rows, or only WARNING rows.",
-        )
-        issue_row_limit = filter_col3.number_input(
-            "Issue rows to show",
-            min_value=50,
-            max_value=max(50, len(precheck_issues)),
-            value=min(500, max(50, len(precheck_issues))),
-            step=50,
-            help="Increase this if issues from later parts of the file are not visible.",
-        )
-        visible_issues = precheck_issues.copy()
-        if selected_issue_country != "All":
-            visible_issues = visible_issues[visible_issues["Normalized Country"].astype(str) == selected_issue_country]
-        if selected_issue_severity != "All":
-            visible_issues = visible_issues[visible_issues["Severity"].astype(str) == selected_issue_severity]
-        st.dataframe(visible_issues.head(int(issue_row_limit)), use_container_width=True, hide_index=True)
-    if suggested_fix_count:
-        with st.expander("How to use postal-code fixes", expanded=True):
+            filter_col1, filter_col2, filter_col3, filter_col4 = st.columns(4)
+            country_options = ["All"] + sorted(precheck_issues["Normalized Country"].dropna().astype(str).unique().tolist())
+            severity_options = ["All"] + sorted(precheck_issues["Severity"].dropna().astype(str).unique().tolist())
+            selected_issue_country = filter_col1.selectbox(
+                "Pre-check country filter",
+                country_options,
+                help="Filter issue rows by the normalized country code used for postal-code validation.",
+            )
+            selected_issue_severity = filter_col2.selectbox(
+                "Pre-check severity filter",
+                severity_options,
+                help="Show all issues, only ERROR rows, or only WARNING rows.",
+            )
+            issue_search = filter_col3.text_input("Search pre-check", help="Partial, case-insensitive search in issue rows.")
+            issue_row_limit = filter_col4.number_input(
+                "Issue rows to show",
+                min_value=50,
+                max_value=max(50, len(precheck_issues)),
+                value=min(500, max(50, len(precheck_issues))),
+                step=50,
+                help="Increase this if issues from later parts of the file are not visible.",
+            )
+            visible_issues = precheck_issues.copy()
+            if selected_issue_country != "All":
+                visible_issues = visible_issues[visible_issues["Normalized Country"].astype(str) == selected_issue_country]
+            if selected_issue_severity != "All":
+                visible_issues = visible_issues[visible_issues["Severity"].astype(str) == selected_issue_severity]
+            visible_issues = filter_dataframe_text(visible_issues, issue_search)
+            st.dataframe(visible_issues.head(int(issue_row_limit)), use_container_width=True, hide_index=True)
+        if suggested_fix_count:
+            st.write("Postal-code fixed input")
             st.write(
                 "The app can create a corrected copy of your input with suggested postal-code fixes. "
                 "Download XLSX if you use Excel. Download CSV only if your downstream process expects CSV. "
@@ -1643,17 +1809,97 @@ def main() -> None:
                 help="Use only when CSV is required. Open carefully in Excel because Excel can auto-convert postal codes.",
             )
 
-    valid_addresses: dict[int, str] = {}
-    legacy_addresses: dict[int, str] = {}
+    with st.expander("6. Validation scope and settings", expanded=True):
+        scope_col1, scope_col2, scope_col3, scope_col4 = st.columns(4)
+        row_start = scope_col1.number_input(
+            "From Excel row",
+            min_value=2,
+            max_value=max(2, len(df) + 1),
+            value=2,
+            step=1,
+            help="Excel-style row number. Row 1 is the header, so data starts at row 2.",
+        )
+        row_end = scope_col2.number_input(
+            "To Excel row",
+            min_value=2,
+            max_value=max(2, len(df) + 1),
+            value=len(df) + 1,
+            step=1,
+            help="Only rows inside this range are validated and exported in the current run.",
+        )
+        scope_search = scope_col3.text_input(
+            "Scope search",
+            help="Partial, case-insensitive filter before validation. Useful for demoing a specific Location ID, city, street, or customer.",
+        )
+        scope_limit = scope_col4.number_input(
+            "Max rows to process",
+            min_value=1,
+            max_value=max(1, len(df)),
+            value=min(250, max(1, len(df))),
+            step=25,
+            help="Limits total rows processed in this run. This is separate from API-call limits.",
+        )
+        scope_statuses = st.multiselect(
+            "Pre-check statuses to include",
+            ["OK", "WARNING", "ERROR"],
+            default=["OK", "WARNING", "ERROR"],
+            help="Use this to demo only clean rows, only warning rows, or include errors in the result export.",
+        )
+        scope_cache_mode = st.radio(
+            "Cache scope",
+            ["All scoped rows", "Only rows already in cache", "Only rows not in cache"],
+            horizontal=True,
+            help="This filters the rows selected for validation/export. API limits still apply inside the selected scope.",
+        )
+
+    valid_addresses_all: dict[int, str] = {}
+    legacy_addresses_all: dict[int, str] = {}
     precheck_messages: dict[int, str | None] = {}
     for index, row in df.iterrows():
         severity, message, _suggested_fix = precheck_row(row, mapping, postal_format)
         precheck_messages[index] = message
         if severity != "ERROR":
-            valid_addresses[index] = cache_address_for_validation(row, mapping, postal_format)
-            legacy_addresses[index] = build_address(row, mapping)
+            valid_addresses_all[index] = cache_address_for_validation(row, mapping, postal_format)
+            legacy_addresses_all[index] = build_address(row, mapping)
 
-    cache_map = get_cached_results(provider, list(valid_addresses.values()) + list(legacy_addresses.values()))
+    cache_map = get_cached_results(provider, list(valid_addresses_all.values()) + list(legacy_addresses_all.values()))
+
+    scoped_indices = [
+        index
+        for index in df.index
+        if int(index) + 2 >= int(row_start)
+        and int(index) + 2 <= int(row_end)
+        and precheck_df.at[index, "Severity"] in scope_statuses
+    ]
+    scoped_df = df.loc[scoped_indices].copy()
+    if scope_search.strip():
+        scoped_df = filter_dataframe_text(scoped_df, scope_search)
+        scoped_indices = list(scoped_df.index)
+    if scope_cache_mode != "All scoped rows":
+        filtered_indices = []
+        for index in scoped_indices:
+            address = valid_addresses_all.get(index)
+            in_cache = bool(address and (address in cache_map or legacy_addresses_all.get(index) in cache_map))
+            if scope_cache_mode == "Only rows already in cache" and in_cache:
+                filtered_indices.append(index)
+            if scope_cache_mode == "Only rows not in cache" and not in_cache:
+                filtered_indices.append(index)
+        scoped_indices = filtered_indices
+        scoped_df = df.loc[scoped_indices].copy()
+    scoped_indices = scoped_indices[: int(scope_limit)]
+    scoped_df = df.loc[scoped_indices].copy()
+    scoped_precheck_df = precheck_df.loc[scoped_indices].copy()
+
+    valid_addresses = {
+        index: address
+        for index, address in valid_addresses_all.items()
+        if index in set(scoped_indices)
+    }
+    legacy_addresses = {
+        index: address
+        for index, address in legacy_addresses_all.items()
+        if index in set(scoped_indices)
+    }
     cached_records = sum(
         1
         for index, address in valid_addresses.items()
@@ -1666,34 +1912,42 @@ def main() -> None:
     }
     records_to_call = len(unique_addresses_to_call)
 
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric(tr(lang, "cached"), cached_records)
-    m2.metric(tr(lang, "to_api"), records_to_call)
-    m3.metric(tr(lang, "credits"), records_to_call)
-    m4.metric("Cache file", CACHE_PATH.name)
-    if records_to_call > 3000:
-        st.warning(tr(lang, "warning_3000"))
+    with st.expander("7. Cache estimate and validation rules", expanded=True):
+        m1, m2, m3, m4, m5 = st.columns(5)
+        m1.metric("Scoped rows", len(scoped_df))
+        m2.metric(tr(lang, "cached"), cached_records)
+        m3.metric(tr(lang, "to_api"), records_to_call)
+        m4.metric(tr(lang, "credits"), records_to_call)
+        m5.metric("Cache file", CACHE_PATH.name)
+        if records_to_call > 3000:
+            st.warning(tr(lang, "warning_3000"))
 
-    st.subheader(tr(lang, "settings"))
-    pcol1, pcol2, pcol3, pcol4 = st.columns(4)
-    max_api_records = pcol1.number_input("Max API calls this session", min_value=0, value=2900, step=100, help="Caps paid/new API calls for this session. Cached rows do not count.")
-    delay_seconds = pcol2.number_input("Minimum request interval (s)", min_value=0.25, value=0.25, step=0.05, format="%.2f", help="0.25 seconds means at most 4 requests per second.")
-    ok_threshold_m = pcol3.number_input("OK max distance (m)", min_value=0.0, value=50.0, step=10.0, help="Rows within this distance can be OK if confidence/match rules also pass.")
-    check_threshold_m = pcol4.number_input("CHECK max distance (m)", min_value=0.0, value=250.0, step=10.0, help="Rows above this distance become BAD. Rows between OK and CHECK become CHECK.")
+        st.subheader(tr(lang, "settings"))
+        pcol1, pcol2, pcol3, pcol4 = st.columns(4)
+        max_api_records = pcol1.number_input("Max API calls this session", min_value=0, value=2900, step=100, help="Caps paid/new API calls for this session. Cached rows do not count.")
+        delay_seconds = pcol2.number_input("Minimum request interval (s)", min_value=0.25, value=0.25, step=0.05, format="%.2f", help="0.25 seconds means at most 4 requests per second.")
+        ok_threshold_m = pcol3.number_input("OK max distance (m)", min_value=0.0, value=50.0, step=10.0, help="Rows within this distance can be OK if confidence/match rules also pass.")
+        check_threshold_m = pcol4.number_input("CHECK max distance (m)", min_value=0.0, value=250.0, step=10.0, help="Rows above this distance become BAD. Rows between OK and CHECK become CHECK.")
 
-    rcol1, rcol2, rcol3 = st.columns(3)
-    min_ok_confidence = rcol1.number_input("Minimum OK confidence", min_value=0.0, max_value=1.0, value=0.8, step=0.05, help="If provider confidence is available, OK requires at least this value.")
-    medium_confidence_min = rcol2.number_input("Medium confidence from", min_value=0.0, max_value=1.0, value=0.5, step=0.05, help="Start of the medium-confidence band marked as CHECK.")
-    medium_confidence_max = rcol3.number_input("Medium confidence to", min_value=0.0, max_value=1.0, value=0.8, step=0.05, help="End of the medium-confidence band marked as CHECK.")
-    ok_match_types = st.multiselect(
-        "Accepted match types for OK",
-        sorted(OK_MATCH_TYPES),
-        default=sorted(OK_MATCH_TYPES),
-        help="Only these provider match types can produce OK. Others become CHECK unless distance is BAD.",
-    )
+        rcol1, rcol2, rcol3 = st.columns(3)
+        min_ok_confidence = rcol1.number_input("Minimum OK confidence", min_value=0.0, max_value=1.0, value=0.8, step=0.05, help="If provider confidence is available, OK requires at least this value.")
+        medium_confidence_min = rcol2.number_input("Medium confidence from", min_value=0.0, max_value=1.0, value=0.5, step=0.05, help="Start of the medium-confidence band marked as CHECK.")
+        medium_confidence_max = rcol3.number_input("Medium confidence to", min_value=0.0, max_value=1.0, value=0.8, step=0.05, help="End of the medium-confidence band marked as CHECK.")
+        ok_match_types = st.multiselect(
+            "Accepted match types for OK",
+            sorted(OK_MATCH_TYPES),
+            default=sorted(OK_MATCH_TYPES),
+            help="Only these provider match types can produce OK. Others become CHECK unless distance is BAD.",
+        )
 
     if check_threshold_m < ok_threshold_m:
         st.error("CHECK distance must be greater than or equal to OK distance.")
+        return
+    if row_end < row_start:
+        st.error("Scope end row must be greater than or equal to start row.")
+        return
+    if scoped_df.empty:
+        st.warning("The current validation scope is empty. Adjust row range, search, status, or cache filters.")
         return
 
     rules = ValidationRules(
@@ -1711,7 +1965,7 @@ def main() -> None:
             return
         upsert_validation_session(session_id, project_name, provider, uploaded_file.name)
 
-        result_df = df.copy()
+        result_df = scoped_df.copy()
         for column in RESULT_COLUMNS:
             if column not in result_df.columns:
                 result_df[column] = None
@@ -1724,6 +1978,7 @@ def main() -> None:
         update_every = 10
 
         with requests.Session() as session:
+            total_rows = len(result_df)
             for position, (index, row) in enumerate(result_df.iterrows(), start=1):
                 severity, precheck_message, _suggested_fix = precheck_row(row, mapping, postal_format)
                 if severity == "ERROR":
@@ -1795,10 +2050,10 @@ def main() -> None:
                     if result is not None and cached_result is None and api_elapsed_seconds is not None and not stop_processing:
                         time.sleep(max(float(delay_seconds) - api_elapsed_seconds, 0))
 
-                save_validation_session_row(session_id, int(position), result_df.loc[index].to_dict())
+                save_validation_session_row(session_id, int(index) + 2, result_df.loc[index].to_dict())
 
-                if position % update_every == 0 or position == len(result_df) or stop_processing:
-                    progress_bar.progress(min(position / len(result_df), 1.0))
+                if position % update_every == 0 or position == total_rows or stop_processing:
+                    progress_bar.progress(min(position / total_rows, 1.0))
                     counters_box.write(
                         {
                             "processed": counters["processed"],
@@ -1817,7 +2072,7 @@ def main() -> None:
             status_box.success(tr(lang, "done"))
 
         st.session_state["last_result_df"] = result_df
-        st.session_state["last_precheck_df"] = precheck_df
+        st.session_state["last_precheck_df"] = scoped_precheck_df
         st.session_state["last_session_id"] = session_id
         st.session_state["last_location_id_column"] = mapping.get("location_id") or guess_location_id_column(result_df)
 
@@ -1827,33 +2082,65 @@ def main() -> None:
         if not isinstance(precheck_for_download, pd.DataFrame):
             precheck_for_download = pd.DataFrame()
         result_session_id = st.session_state.get("last_session_id", session_id)
-        st.subheader("Results")
-        st.caption(f"Showing saved results for Session ID: {result_session_id}")
-        st.dataframe(result_df, use_container_width=True)
-        export_col1, export_col2 = st.columns(2)
-        export_col1.download_button(
-            tr(lang, "download"),
-            data=make_excel_download(result_df, precheck_for_download),
-            file_name=f"geocoding_validation_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            key=f"download_results_{result_session_id}",
-            help="Downloads the current visible results table as Excel. This does not clear the session state.",
-        )
-        location_id_column = st.session_state.get("last_location_id_column") or guess_location_id_column(result_df)
-        if location_id_column:
-            try:
-                export_col2.download_button(
-                    "Create change_shipping_location(datestamp).xml",
-                    data=make_change_shipping_location_xml(result_df, location_id_column),
-                    file_name=f"change_shipping_location_{datetime.now().strftime('%Y%m%d')}.xml",
-                    mime="application/xml",
-                    key=f"download_xml_{result_session_id}",
-                    help="Creates XML from the visible results table. The results remain on screen after download.",
-                )
-            except Exception as exc:
-                st.error(f"XML export unavailable: {exc}")
-        else:
-            st.warning("Map Location ID to enable change_shipping_location XML export.")
+        with st.expander("8. Results and exports", expanded=True):
+            st.subheader("Results")
+            st.caption(f"Showing saved results for Session ID: {result_session_id}")
+            summary_counts = result_summary(result_df)
+            if summary_counts:
+                sm_cols = st.columns(6)
+                for column, status in zip(sm_cols, ["OK", "CHECK", "BAD", "ERROR", "NO_MATCH", "SKIPPED_ALREADY_PROCESSED"]):
+                    column.metric(status, summary_counts.get(status, 0))
+
+            result_filter_col1, result_filter_col2, result_filter_col3 = st.columns([1.4, 1, 1])
+            result_search = result_filter_col1.text_input("Search results", help="Partial, case-insensitive search across visible result rows.")
+            result_status_options = ["All"] + sorted(result_df["Validation Status"].dropna().astype(str).unique().tolist()) if "Validation Status" in result_df.columns else ["All"]
+            result_status = result_filter_col2.selectbox("Result status filter", result_status_options)
+            result_row_limit = result_filter_col3.number_input(
+                "Result rows to show",
+                min_value=25,
+                max_value=max(25, len(result_df)),
+                value=min(500, max(25, len(result_df))),
+                step=25,
+            )
+            visible_results = filter_dataframe_text(result_df, result_search)
+            if result_status != "All" and "Validation Status" in visible_results.columns:
+                visible_results = visible_results[visible_results["Validation Status"].astype(str) == result_status]
+            visible_results = result_display_dataframe(visible_results).head(int(result_row_limit))
+            st.dataframe(
+                style_result_rows(visible_results),
+                use_container_width=True,
+                column_config={
+                    "Compare": st.column_config.LinkColumn("Compare", display_text="Open"),
+                    "Original map": st.column_config.LinkColumn("Original", display_text="Open"),
+                    "API map": st.column_config.LinkColumn("API", display_text="Open"),
+                    "Distance": st.column_config.TextColumn("Distance", help="Meters below 1000 m, kilometers from 1000 m upward."),
+                },
+            )
+            st.caption("Excel export includes all rows from the last validation scope. The visible table above can be searched and filtered for review/demo.")
+            export_col1, export_col2 = st.columns(2)
+            export_col1.download_button(
+                tr(lang, "download"),
+                data=make_excel_download(result_df, precheck_for_download),
+                file_name=f"geocoding_validation_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key=f"download_results_{result_session_id}",
+                help="Downloads the current validation-scope results as Excel. This does not clear the session state.",
+            )
+            location_id_column = st.session_state.get("last_location_id_column") or guess_location_id_column(result_df)
+            if location_id_column:
+                try:
+                    export_col2.download_button(
+                        "Create change_shipping_location(datestamp).xml",
+                        data=make_change_shipping_location_xml(result_df, location_id_column),
+                        file_name=f"change_shipping_location_{datetime.now().strftime('%Y%m%d')}.xml",
+                        mime="application/xml",
+                        key=f"download_xml_{result_session_id}",
+                        help="Creates XML from the visible validation-scope results. Location ID is required for this export.",
+                    )
+                except Exception as exc:
+                    st.error(f"XML export unavailable: {exc}")
+            else:
+                st.warning("Map Location ID to enable change_shipping_location XML export. General Excel export does not require Location ID.")
 
 
 if __name__ == "__main__":

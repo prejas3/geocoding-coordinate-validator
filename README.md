@@ -1,4 +1,4 @@
-# Geocoding Coordinate Validator 2.3
+# Geocoding Coordinate Validator 2.5
 
 Streamlit app for validating geographic coordinates from XLSX, CSV, or JSON files with a local SQLite cache and interchangeable geocoding providers.
 
@@ -28,6 +28,11 @@ Streamlit app for validating geographic coordinates from XLSX, CSV, or JSON file
 - Stores validation session rows separately from the geocoding cache.
 - Allows selecting previous sessions/projects by Session ID and session name, then exporting or continuing them.
 - Can save local API-key profiles per provider in `geoapify_cache.sqlite`.
+- Groups the UI into labeled workflow sections.
+- Lets the user validate only a row range, search result, pre-check status group, or cache group.
+- Adds case-insensitive search to preview, pre-check, previous sessions, and results.
+- Adds Google Maps links for original point, API point, and original-vs-API comparison.
+- Highlights result statuses and distance values in the results view.
 - Allows manual input editing before pre-check, useful for missing latitude/longitude values.
 - Can generate `change_shipping_location_YYYYMMDD.xml` from validated API coordinates.
 
@@ -191,6 +196,24 @@ If you want the app to remember a key on your own computer:
 4. Click **Save local API profile**.
 
 Saved profiles are stored locally in `geoapify_cache.sqlite`. Use this only on a trusted machine because the key is stored in the local database.
+
+## Validation Scope and Result Review
+
+Version 2.5 adds a validation scope section. You can limit a run by:
+
+- Excel row range,
+- partial text search,
+- pre-check status,
+- cache status,
+- maximum number of rows.
+
+This is useful for demos and for checking a priority subset without processing the full file.
+
+The results section includes colored status/distance cells and Google Maps links:
+
+- original coordinate,
+- API coordinate,
+- comparison route between both points.
 
 ## Manual Data Editing
 
