@@ -105,32 +105,33 @@ EUROPE_POSTAL_RULES = {
     "EE": {"name": "Estonia", "pattern": r"^\d{5}$", "example": "10111"},
     "ES": {"name": "Spain", "pattern": r"^\d{5}$", "example": "28013"},
     "FI": {"name": "Finland", "pattern": r"^\d{5}$", "example": "00100"},
-    "FO": {"name": "Faroe Islands", "pattern": r"^\d{3}$", "example": "100"},
+    "FO": {"name": "Faroe Islands", "pattern": r"^(FO-)?\d{3}$", "example": "FO-100"},
     "FR": {"name": "France", "pattern": r"^\d{5}$", "example": "75001"},
     "GB": {"name": "United Kingdom", "pattern": r"^[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}$", "example": "SW1A1AA"},
-    "GG": {"name": "Guernsey", "pattern": r"^GY\d[\dA-Z]?\s?\d[A-Z]{2}$", "example": "GY11AA"},
+    "GL": {"name": "Greenland", "pattern": r"^\d{4}$", "example": "3900"},
+    "GG": {"name": "Guernsey", "pattern": r"^GY\d{1,2}\s?\d[A-Z]{2}$", "example": "GY11AA"},
     "GI": {"name": "Gibraltar", "pattern": r"^GX11\s?1AA$", "example": "GX111AA"},
     "GR": {"name": "Greece", "pattern": r"^\d{3}\s?\d{2}$", "example": "10558"},
     "HR": {"name": "Croatia", "pattern": r"^\d{5}$", "example": "10000"},
     "HU": {"name": "Hungary", "pattern": r"^\d{4}$", "example": "1051"},
     "IE": {"name": "Ireland", "pattern": r"^[A-Z0-9]{3}\s?[A-Z0-9]{4}$", "example": "D02X285"},
-    "IM": {"name": "Isle of Man", "pattern": r"^IM\d[\dA-Z]?\s?\d[A-Z]{2}$", "example": "IM11AA"},
+    "IM": {"name": "Isle of Man", "pattern": r"^IM\d{1,2}\s?\d[A-Z]{2}$", "example": "IM11AA"},
     "IS": {"name": "Iceland", "pattern": r"^\d{3}$", "example": "101"},
     "IT": {"name": "Italy", "pattern": r"^\d{5}$", "example": "00118"},
-    "JE": {"name": "Jersey", "pattern": r"^JE\d[\dA-Z]?\s?\d[A-Z]{2}$", "example": "JE11AA"},
+    "JE": {"name": "Jersey", "pattern": r"^JE\d{1,2}\s?\d[A-Z]{2}$", "example": "JE11AA"},
     "LI": {"name": "Liechtenstein", "pattern": r"^\d{4}$", "example": "9490"},
-    "LT": {"name": "Lithuania", "pattern": r"^(LT-?)?\d{5}$", "example": "LT01100"},
-    "LU": {"name": "Luxembourg", "pattern": r"^\d{4}$", "example": "1111"},
-    "LV": {"name": "Latvia", "pattern": r"^(LV-?)?\d{4}$", "example": "LV1050"},
+    "LT": {"name": "Lithuania", "pattern": r"^(LT-)?\d{5}$", "example": "LT-01100"},
+    "LU": {"name": "Luxembourg", "pattern": r"^(L-)?\d{4}$", "example": "L-1111"},
+    "LV": {"name": "Latvia", "pattern": r"^(LV-)?\d{4}$", "example": "LV-1050"},
     "MC": {"name": "Monaco", "pattern": r"^980\d{2}$", "example": "98000"},
-    "MD": {"name": "Moldova", "pattern": r"^(MD-?)?\d{4}$", "example": "MD2001"},
+    "MD": {"name": "Moldova", "pattern": r"^(MD-)?\d{4}$", "example": "MD-2001"},
     "ME": {"name": "Montenegro", "pattern": r"^\d{5}$", "example": "81000"},
     "MK": {"name": "North Macedonia", "pattern": r"^\d{4}$", "example": "1000"},
     "MT": {"name": "Malta", "pattern": r"^[A-Z]{3}\s?\d{4}$", "example": "VLT1117"},
     "NL": {"name": "Netherlands", "pattern": r"^\d{4}\s?[A-Z]{2}$", "example": "1012AB"},
     "NO": {"name": "Norway", "pattern": r"^\d{4}$", "example": "0150"},
-    "PL": {"name": "Poland", "pattern": r"^\d{5}$", "example": "00123"},
-    "PT": {"name": "Portugal", "pattern": r"^\d{4}-?\d{3}$", "example": "1000123"},
+    "PL": {"name": "Poland", "pattern": r"^\d{2}-\d{3}$", "example": "00-123"},
+    "PT": {"name": "Portugal", "pattern": r"^\d{4}-\d{3}$", "example": "1000-123"},
     "RO": {"name": "Romania", "pattern": r"^\d{6}$", "example": "010011"},
     "RS": {"name": "Serbia", "pattern": r"^\d{5}$", "example": "11000"},
     "RU": {"name": "Russia", "pattern": r"^\d{6}$", "example": "101000"},
@@ -142,6 +143,59 @@ EUROPE_POSTAL_RULES = {
     "UA": {"name": "Ukraine", "pattern": r"^\d{5}$", "example": "01001"},
     "VA": {"name": "Vatican City", "pattern": r"^00120$", "example": "00120"},
     "XK": {"name": "Kosovo", "pattern": r"^\d{5}$", "example": "10000"},
+}
+
+ISO3_TO_ISO2 = {
+    "ALB": "AL",
+    "AND": "AD",
+    "AUT": "AT",
+    "BEL": "BE",
+    "BIH": "BA",
+    "BGR": "BG",
+    "HRV": "HR",
+    "MNE": "ME",
+    "CZE": "CZ",
+    "DNK": "DK",
+    "EST": "EE",
+    "FIN": "FI",
+    "FRA": "FR",
+    "GRC": "GR",
+    "ESP": "ES",
+    "NLD": "NL",
+    "IRL": "IE",
+    "ISL": "IS",
+    "XKX": "XK",
+    "LIE": "LI",
+    "LTU": "LT",
+    "LUX": "LU",
+    "LVA": "LV",
+    "MKD": "MK",
+    "MLT": "MT",
+    "MDA": "MD",
+    "MCO": "MC",
+    "DEU": "DE",
+    "NOR": "NO",
+    "POL": "PL",
+    "PRT": "PT",
+    "ROU": "RO",
+    "SMR": "SM",
+    "SRB": "RS",
+    "SVK": "SK",
+    "SVN": "SI",
+    "CHE": "CH",
+    "SWE": "SE",
+    "UKR": "UA",
+    "VAT": "VA",
+    "HUN": "HU",
+    "GBR": "GB",
+    "ITA": "IT",
+    "GIB": "GI",
+    "FRO": "FO",
+    "GRL": "GL",
+    "GGY": "GG",
+    "JEY": "JE",
+    "IMN": "IM",
+    "TUR": "TR",
 }
 
 OK_MATCH_TYPES = {
@@ -157,7 +211,7 @@ OK_MATCH_TYPES = {
 
 TRANSLATIONS = {
     "en": {
-        "title": "Geocoding Coordinate Validator 2.1",
+        "title": "Geocoding Coordinate Validator 2.2",
         "caption": "Validate coordinates from XLSX, CSV, or JSON with provider-aware cache.",
         "language": "Language",
         "provider": "Geocoding provider",
@@ -181,7 +235,7 @@ TRANSLATIONS = {
         "file_help": "Upload a file to preview data and configure mapping.",
     },
     "pl": {
-        "title": "Walidator Wspolrzednych 2.1",
+        "title": "Walidator Wspolrzednych 2.2",
         "caption": "Walidacja wspolrzednych z XLSX, CSV albo JSON z cache per provider API.",
         "language": "Jezyk",
         "provider": "Provider geocodingu",
@@ -269,9 +323,12 @@ def as_float(value: Any) -> float | None:
 
 def normalize_country(value: Any) -> str:
     country = as_text(value).upper()
+    country = re.sub(r"[^A-Z]", "", country)
+    if country in ISO3_TO_ISO2:
+        return ISO3_TO_ISO2[country]
     if country in {"PL", "POL", "POLAND", "POLSKA"}:
         return "PL"
-    if country in {"UK", "UNITED KINGDOM", "GREAT BRITAIN"}:
+    if country in {"UK", "UNITEDKINGDOM", "GREATBRITAIN"}:
         return "GB"
     if country in {"EL", "GREECE"}:
         return "GR"
@@ -286,35 +343,69 @@ def normalize_polish_postal_code(value: Any) -> str:
     code = as_text(value)
     digits = re.sub(r"\D", "", code)
     if len(digits) == 5:
-        return digits
+        return f"{digits[:2]}-{digits[2:]}"
     return compact_postal_code(code)
+
+
+def normalize_postal_code_for_country(country: str, postal_code: Any) -> str:
+    code = as_text(postal_code).strip().upper()
+    compact = compact_postal_code(code)
+    digits = re.sub(r"\D", "", compact)
+    if country == "PL" and 1 <= len(digits) <= 5:
+        padded = digits.zfill(5)
+        return f"{padded[:2]}-{padded[2:]}"
+    rule = EUROPE_POSTAL_RULES.get(country)
+    if rule:
+        numeric_length_match = re.fullmatch(r"\^\\d\{(\d+)\}\$", rule["pattern"])
+        if numeric_length_match and digits and len(digits) < int(numeric_length_match.group(1)):
+            return digits.zfill(int(numeric_length_match.group(1)))
+    if country == "PT" and len(digits) == 7:
+        return f"{digits[:4]}-{digits[4:]}"
+    if country in {"CZ", "GR", "SK", "SE"} and len(digits) == 5:
+        return f"{digits[:3]} {digits[3:]}"
+    if country == "NL" and re.fullmatch(r"\d{4}[A-Z]{2}", compact):
+        return f"{compact[:4]} {compact[4:]}"
+    if country == "MT" and re.fullmatch(r"[A-Z]{3}\d{4}", compact):
+        return f"{compact[:3]} {compact[3:]}"
+    if country == "IE" and re.fullmatch(r"[A-Z0-9]{7}", compact):
+        return f"{compact[:3]} {compact[3:]}"
+    if country == "GB" and len(compact) > 3 and re.search(r"\d[A-Z]{2}$", compact):
+        return f"{compact[:-3]} {compact[-3:]}"
+    for prefix_country, prefix in {"LT": "LT", "LV": "LV", "MD": "MD", "LU": "L", "FO": "FO"}.items():
+        if country == prefix_country:
+            size = 3 if country == "FO" else 4 if country in {"LV", "MD", "LU"} else 5
+            if re.fullmatch(rf"{prefix}{digits}", compact) and len(digits) == size:
+                return f"{prefix}-{digits}"
+    return compact
 
 
 def suggested_postal_code_fix(country: str, postal_code: Any) -> str | None:
     code = as_text(postal_code)
-    compact = compact_postal_code(code)
-    digits = re.sub(r"\D", "", compact)
-    if country == "PL":
-        if len(digits) == 5 and compact != digits:
-            return digits
-        if 1 <= len(digits) < 5:
-            return digits.zfill(5)
+    normalized = normalize_postal_code_for_country(country, code)
+    if normalized and normalized != code.strip().upper():
+        severity, _message = validate_postal_code(country, normalized, allow_suggestions=False)
+        if severity is None:
+            return normalized
     rule = EUROPE_POSTAL_RULES.get(country)
-    if rule and compact and re.fullmatch(rule["pattern"], compact):
-        return compact if compact != code else None
+    if rule and normalized and re.fullmatch(rule["pattern"], normalized):
+        return normalized if normalized != code else None
     return None
 
 
-def validate_postal_code(country: str, postal_code: Any) -> tuple[str | None, str | None]:
+def validate_postal_code(
+    country: str,
+    postal_code: Any,
+    allow_suggestions: bool = True,
+) -> tuple[str | None, str | None]:
     code = as_text(postal_code)
-    compact = compact_postal_code(code)
+    candidate = code.strip().upper()
     rule = EUROPE_POSTAL_RULES.get(country)
     if not rule:
         return None, None
-    if re.fullmatch(rule["pattern"], compact):
+    if re.fullmatch(rule["pattern"], candidate):
         return None, None
-    if country == "PL" and re.fullmatch(r"\d{4}", compact):
-        return "ERROR", "Polish postal code has 4 digits; likely leading zero was removed"
+    if allow_suggestions and suggested_postal_code_fix(country, code):
+        return "WARNING", f"{rule['name']} postal code can be normalized to standard format {rule['example']}"
     return "ERROR", f"{rule['name']} postal code should match format like {rule['example']}"
 
 
@@ -384,8 +475,8 @@ def address_display(row: pd.Series, mapping: dict[str, str | None]) -> str:
     postal_code = mapped_value(row, mapping, "postal_code")
     city = mapped_value(row, mapping, "city")
     country = mapped_value(row, mapping, "country_code")
-    if normalize_country(country) == "PL":
-        postal_code = normalize_polish_postal_code(postal_code)
+    normalized_country = normalize_country(country)
+    postal_code = normalize_postal_code_for_country(normalized_country, postal_code)
     return re.sub(r"\s+", " ", f"{street}, {postal_code} {city}, {country}").strip()
 
 
@@ -1017,6 +1108,11 @@ def make_fixed_input_download(df: pd.DataFrame, mapping: dict[str, str | None]) 
     return buffer.getvalue()
 
 
+def make_fixed_input_csv_download(df: pd.DataFrame, mapping: dict[str, str | None]) -> bytes:
+    fixed_df = apply_safe_postal_fixes(df, mapping)
+    return fixed_df.to_csv(index=False).encode("utf-8-sig")
+
+
 def format_coord_for_xml(value: Any) -> str:
     number = as_float(value)
     if number is None:
@@ -1151,10 +1247,15 @@ def guess_location_id_column(df: pd.DataFrame) -> str | None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="Geocoding Coordinate Validator 2.1", layout="wide")
+    st.set_page_config(page_title="Geocoding Coordinate Validator 2.2", layout="wide")
     init_cache()
 
-    lang = st.sidebar.selectbox("Language / Jezyk", ["en", "pl"], format_func=lambda code: "English" if code == "en" else "Polski")
+    lang = st.sidebar.selectbox(
+        "Language / Jezyk",
+        ["en", "pl"],
+        format_func=lambda code: "English" if code == "en" else "Polski",
+        help="Choose the UI language. Default labels and exports remain compatible across languages.",
+    )
     st.title(tr(lang, "title"))
     st.caption(tr(lang, "caption"))
 
@@ -1162,15 +1263,16 @@ def main() -> None:
         tr(lang, "provider"),
         list(PROVIDERS.keys()),
         format_func=lambda key: PROVIDERS[key],
+        help="Select which geocoding API will be called for addresses not already present in this provider cache.",
     )
-    api_key = st.sidebar.text_input(tr(lang, "api_key"), type="password")
-    timeout_seconds = st.sidebar.number_input("API timeout (s)", min_value=5, value=20, step=5)
-    project_name = st.sidebar.text_input("Project / session name", value="default-project")
+    api_key = st.sidebar.text_input(tr(lang, "api_key"), type="password", help="API key is used only for this run and is not saved to disk.")
+    timeout_seconds = st.sidebar.number_input("API timeout (s)", min_value=5, value=20, step=5, help="Maximum wait time for a single provider response.")
+    project_name = st.sidebar.text_input("Project / session name", value="default-project", help="Use a project or stage name so exports can be tied to one validation session.")
     if "current_session_id" not in st.session_state:
         st.session_state["current_session_id"] = new_session_id(project_name)
-    if st.sidebar.button("Create new session"):
+    if st.sidebar.button("Create new session", help="Creates a new Session ID. Use this for a new client, project, or validation stage."):
         st.session_state["current_session_id"] = new_session_id(project_name)
-    session_id = st.sidebar.text_input("Session ID", key="current_session_id")
+    session_id = st.sidebar.text_input("Session ID", key="current_session_id", help="Results are stored under this ID and exports from previous sessions can be downloaded later.")
 
     sessions = list_validation_sessions()
     if sessions:
@@ -1178,7 +1280,7 @@ def main() -> None:
             f"{item['project_name']} | {item['session_id']} | {item['updated_at']}"
             for item in sessions
         ]
-        selected_session_label = st.sidebar.selectbox("Load previous session export", session_labels)
+        selected_session_label = st.sidebar.selectbox("Load previous session export", session_labels, help="Download Excel/XML from a previous session without re-running API calls.")
         if selected_session_label:
             selected_index = session_labels.index(selected_session_label) - 1
             selected_session = sessions[selected_index]
@@ -1199,7 +1301,11 @@ def main() -> None:
                         mime="application/xml",
                     )
 
-    uploaded_file = st.file_uploader(tr(lang, "upload"), type=["xlsx", "xlsm", "xls", "csv", "json"])
+    uploaded_file = st.file_uploader(
+        tr(lang, "upload"),
+        type=["xlsx", "xlsm", "xls", "csv", "json"],
+        help="Upload XLSX, CSV, or JSON. The next step maps your columns to the required address fields.",
+    )
     if uploaded_file is None:
         st.info(tr(lang, "file_help"))
         return
@@ -1212,7 +1318,11 @@ def main() -> None:
 
     st.subheader(tr(lang, "preview"))
     st.dataframe(df.head(20), use_container_width=True)
-    if st.checkbox("Edit input data before pre-check (manual lat/lon or postal fixes)"):
+    if st.checkbox(
+        "Edit input data before pre-check (manual lat/lon or postal fixes)",
+        help="Use this when coordinates are missing or when you want to manually correct values before validation. Changes are used for this session only unless you download a fixed file.",
+    ):
+        st.info("Edit cells below, then continue to mapping/pre-check. To keep postal-code fixes as a file, use the fixed XLSX/CSV download buttons shown in Pre-check.")
         df = st.data_editor(df, use_container_width=True, num_rows="fixed", height=420)
 
     guessed_mapping = guess_column_mapping(df)
@@ -1230,6 +1340,7 @@ def main() -> None:
                 index=index,
                 format_func=lambda value: value or "-- not mapped --",
                 key=f"mapping_{field}",
+                help=f"Map the input column that represents {config['label']}. Required fields are marked with *.",
             ) or None
 
     missing_required_mapping = [
@@ -1257,24 +1368,49 @@ def main() -> None:
     if len(precheck_issues):
         st.dataframe(precheck_issues.head(100), use_container_width=True)
     if suggested_fix_count:
-        st.download_button(
-            "Download input with postal-code fixes",
-            data=make_fixed_input_download(df, mapping),
-            file_name=f"fixed_input_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
+        with st.expander("How to use postal-code fixes", expanded=True):
+            st.write(
+                "The app can create a corrected copy of your input with suggested postal-code fixes. "
+                "Download XLSX if you use Excel. Download CSV only if your downstream process expects CSV. "
+                "After downloading, upload the fixed file again if you want the pre-check to run on the corrected data."
+            )
+            fix_col1, fix_col2 = st.columns(2)
+            fix_col1.download_button(
+                "Download fixed input XLSX",
+                data=make_fixed_input_download(df, mapping),
+                file_name=f"fixed_input_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                help="Recommended for Excel users. Keeps postal codes as text so leading zeros are preserved.",
+            )
+            fix_col2.download_button(
+                "Download fixed input CSV",
+                data=make_fixed_input_csv_download(df, mapping),
+                file_name=f"fixed_input_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+                mime="text/csv",
+                help="Use only when CSV is required. Open carefully in Excel because Excel can auto-convert postal codes.",
+            )
 
     valid_addresses: dict[int, str] = {}
+    legacy_addresses: dict[int, str] = {}
     precheck_messages: dict[int, str | None] = {}
     for index, row in df.iterrows():
         severity, message, _suggested_fix = precheck_row(row, mapping)
         precheck_messages[index] = message
         if severity != "ERROR":
             valid_addresses[index] = cache_address_for_validation(row, mapping)
+            legacy_addresses[index] = build_address(row, mapping)
 
-    cache_map = get_cached_results(provider, list(valid_addresses.values()))
-    cached_records = sum(1 for address in valid_addresses.values() if address in cache_map)
-    unique_addresses_to_call = {address for address in valid_addresses.values() if address not in cache_map}
+    cache_map = get_cached_results(provider, list(valid_addresses.values()) + list(legacy_addresses.values()))
+    cached_records = sum(
+        1
+        for index, address in valid_addresses.items()
+        if address in cache_map or legacy_addresses.get(index) in cache_map
+    )
+    unique_addresses_to_call = {
+        address
+        for index, address in valid_addresses.items()
+        if address not in cache_map and legacy_addresses.get(index) not in cache_map
+    }
     records_to_call = len(unique_addresses_to_call)
 
     m1, m2, m3, m4 = st.columns(4)
@@ -1287,19 +1423,20 @@ def main() -> None:
 
     st.subheader(tr(lang, "settings"))
     pcol1, pcol2, pcol3, pcol4 = st.columns(4)
-    max_api_records = pcol1.number_input("Max API calls this session", min_value=0, value=2900, step=100)
-    delay_seconds = pcol2.number_input("Minimum request interval (s)", min_value=0.25, value=0.25, step=0.05, format="%.2f")
-    ok_threshold_m = pcol3.number_input("OK max distance (m)", min_value=0.0, value=50.0, step=10.0)
-    check_threshold_m = pcol4.number_input("CHECK max distance (m)", min_value=0.0, value=250.0, step=10.0)
+    max_api_records = pcol1.number_input("Max API calls this session", min_value=0, value=2900, step=100, help="Caps paid/new API calls for this session. Cached rows do not count.")
+    delay_seconds = pcol2.number_input("Minimum request interval (s)", min_value=0.25, value=0.25, step=0.05, format="%.2f", help="0.25 seconds means at most 4 requests per second.")
+    ok_threshold_m = pcol3.number_input("OK max distance (m)", min_value=0.0, value=50.0, step=10.0, help="Rows within this distance can be OK if confidence/match rules also pass.")
+    check_threshold_m = pcol4.number_input("CHECK max distance (m)", min_value=0.0, value=250.0, step=10.0, help="Rows above this distance become BAD. Rows between OK and CHECK become CHECK.")
 
     rcol1, rcol2, rcol3 = st.columns(3)
-    min_ok_confidence = rcol1.number_input("Minimum OK confidence", min_value=0.0, max_value=1.0, value=0.8, step=0.05)
-    medium_confidence_min = rcol2.number_input("Medium confidence from", min_value=0.0, max_value=1.0, value=0.5, step=0.05)
-    medium_confidence_max = rcol3.number_input("Medium confidence to", min_value=0.0, max_value=1.0, value=0.8, step=0.05)
+    min_ok_confidence = rcol1.number_input("Minimum OK confidence", min_value=0.0, max_value=1.0, value=0.8, step=0.05, help="If provider confidence is available, OK requires at least this value.")
+    medium_confidence_min = rcol2.number_input("Medium confidence from", min_value=0.0, max_value=1.0, value=0.5, step=0.05, help="Start of the medium-confidence band marked as CHECK.")
+    medium_confidence_max = rcol3.number_input("Medium confidence to", min_value=0.0, max_value=1.0, value=0.8, step=0.05, help="End of the medium-confidence band marked as CHECK.")
     ok_match_types = st.multiselect(
         "Accepted match types for OK",
         sorted(OK_MATCH_TYPES),
         default=sorted(OK_MATCH_TYPES),
+        help="Only these provider match types can produce OK. Others become CHECK unless distance is BAD.",
     )
 
     if check_threshold_m < ok_threshold_m:
@@ -1354,7 +1491,7 @@ def main() -> None:
                     original_lon = as_float(mapped_value(row, mapping, "longitude"))
                     normalized_address = cache_address_for_validation(row, mapping)
                     original_address = fixed_address_display(row, mapping)
-                    cached_result = cache_map.get(normalized_address)
+                    cached_result = cache_map.get(normalized_address) or cache_map.get(build_address(row, mapping))
                     api_elapsed_seconds = None
 
                     if cached_result is not None:

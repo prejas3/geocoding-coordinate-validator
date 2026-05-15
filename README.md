@@ -1,4 +1,4 @@
-# Geocoding Coordinate Validator 2.1
+# Geocoding Coordinate Validator 2.2
 
 Streamlit app for validating geographic coordinates from XLSX, CSV, or JSON files with a local SQLite cache and interchangeable geocoding providers.
 
@@ -17,7 +17,9 @@ Streamlit app for validating geographic coordinates from XLSX, CSV, or JSON file
 - Runs a pre-check before API calls.
 - Validates postal-code formats for European countries.
 - Detects fixable postal-code issues, including Polish 4-digit values that often mean Excel removed a leading zero.
+- Recognizes both 2-letter and 3-letter country codes for supported European countries, for example `PL` and `POL`, `DE` and `DEU`.
 - Can export a fixed input workbook with postal-code fixes applied.
+- Can export fixed input as XLSX or CSV. XLSX is recommended for Excel users because it preserves leading zeros more reliably.
 - Allows custom OK/CHECK/BAD distance thresholds and match/confidence rules.
 - UI language selector: English by default, Polish available.
 - Exports validation results and pre-check report to Excel.
@@ -67,15 +69,16 @@ European postal-code rules are included for common ISO country codes such as:
 
 Postal-code fixes currently focus on safe normalization:
 
-- `PL` 4-digit numeric codes are treated as likely missing a leading zero and suggested as 5 digits, for example `5532` -> `05532`.
-- `PL` codes with a hyphen are normalized to 5 digits, for example `00-123` -> `00123`.
-- Other European codes are compacted when the compacted form matches the country rule, for example `SW1A 1AA` -> `SW1A1AA`.
+- `PL` codes are normalized to `NN-NNN`, for example `00123` -> `00-123` and `1234` -> `01-234`.
+- Numeric European codes with missing leading zeros are padded to the required country length, for example German `4109` -> `04109`.
+- Countries with standard separators are normalized, for example `11000` -> `110 00` for Czechia/Slovakia/Sweden/Greece and `1000123` -> `1000-123` for Portugal.
+- Alphanumeric postal codes are uppercased and spaced where appropriate, for example `SW1A1AA` -> `SW1A 1AA` and `1012AB` -> `1012 AB`.
 
 The app does not change country codes in the output. It only normalizes country-code aliases internally for validation logic.
 
 Rows with `WARNING` can still be validated using the suggested postal-code fix. Rows with `ERROR` are blocked from API calls until corrected.
 
-Use **Download input with postal-code fixes** to export a corrected input workbook.
+Use **Download fixed input XLSX** to export a corrected input workbook. Use **Download fixed input CSV** only when CSV is required by your downstream process.
 
 ## Run Locally
 
