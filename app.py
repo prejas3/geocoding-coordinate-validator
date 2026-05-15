@@ -146,6 +146,7 @@ EUROPE_POSTAL_RULES = {
     "SM": {"name": "San Marino", "pattern": r"^4789\d$", "example": "47890"},
     "TR": {"name": "Turkey", "pattern": r"^\d{5}$", "example": "34000"},
     "UA": {"name": "Ukraine", "pattern": r"^\d{5}$", "example": "01001"},
+    "US": {"name": "United States", "pattern": r"^\d{5}(-\d{4})?$", "example": "10001"},
     "VA": {"name": "Vatican City", "pattern": r"^00120$", "example": "00120"},
     "XK": {"name": "Kosovo", "pattern": r"^\d{5}$", "example": "10000"},
 }
@@ -201,7 +202,32 @@ ISO3_TO_ISO2 = {
     "JEY": "JE",
     "IMN": "IM",
     "TUR": "TR",
+    "USA": "US",
 }
+
+COUNTRY_NAME_TO_ISO2 = {
+    re.sub(r"[^A-Z]", "", rule["name"].upper()): code
+    for code, rule in EUROPE_POSTAL_RULES.items()
+}
+COUNTRY_NAME_TO_ISO2.update(
+    {
+        "CZECHREPUBLIC": "CZ",
+        "GREATBRITAIN": "GB",
+        "UNITEDKINGDOM": "GB",
+        "ENGLAND": "GB",
+        "SCOTLAND": "GB",
+        "WALES": "GB",
+        "NORTHERNIRELAND": "GB",
+        "GREECE": "GR",
+        "POLAND": "PL",
+        "POLSKA": "PL",
+        "ROMANIA": "RO",
+        "AUSTRIA": "AT",
+        "UNITEDSTATES": "US",
+        "UNITEDSTATESOFAMERICA": "US",
+        "AMERICA": "US",
+    }
+)
 
 OK_MATCH_TYPES = {
     "full_match",
@@ -331,6 +357,8 @@ def normalize_country(value: Any) -> str:
     country = re.sub(r"[^A-Z]", "", country)
     if country in ISO3_TO_ISO2:
         return ISO3_TO_ISO2[country]
+    if country in COUNTRY_NAME_TO_ISO2:
+        return COUNTRY_NAME_TO_ISO2[country]
     if country in {"PL", "POL", "POLAND", "POLSKA"}:
         return "PL"
     if country in {"UK", "UNITEDKINGDOM", "GREATBRITAIN"}:
@@ -376,6 +404,8 @@ def normalize_postal_code_for_country(country: str, postal_code: Any) -> str:
         return f"{compact[:3]} {compact[3:]}"
     if country == "GB" and len(compact) > 3 and re.search(r"\d[A-Z]{2}$", compact):
         return f"{compact[:-3]} {compact[-3:]}"
+    if country == "US" and len(digits) == 9:
+        return f"{digits[:5]}-{digits[5:]}"
     for prefix_country, prefix in {"LT": "LT", "LV": "LV", "MD": "MD", "LU": "L", "FO": "FO"}.items():
         if country == prefix_country:
             size = 3 if country == "FO" else 4 if country in {"LV", "MD", "LU"} else 5
@@ -536,20 +566,48 @@ def apply_safe_postal_fixes(df: pd.DataFrame, mapping: dict[str, str | None], po
 
 
 def precheck_row(row: pd.Series, mapping: dict[str, str | None], postal_format: str = "standard") -> tuple[str | None, str | None, str | None]:
+    messages: list[str] = []
+    severity: str | None = None
+
+    def add_issue(issue_severity: str, message: str) -> None:
+        nonlocal severity
+        messages.append(message)
+        if issue_severity == "ERROR" or severity is None:
+            severity = issue_severity
+        elif issue_severity == "WARNING" and severity != "ERROR":
+            severity = "WARNING"
+
     missing_fields = [
         config["label"]
         for field, config in CANONICAL_FIELDS.items()
         if config["required"] and not mapped_value(row, mapping, field)
     ]
     if missing_fields:
-        return "ERROR", f"Missing data: {', '.join(missing_fields)}", None
+        add_issue("ERROR", f"Missing data: {', '.join(missing_fields)}")
 
-    lat = as_float(mapped_value(row, mapping, "latitude"))
-    lon = as_float(mapped_value(row, mapping, "longitude"))
-    if lat is None or lon is None:
-        return "ERROR", "Invalid or missing coordinates", None
-    if not -90 <= lat <= 90 or not -180 <= lon <= 180:
-        return "ERROR", "Coordinates out of range", None
+    lat_text = mapped_value(row, mapping, "latitude")
+    lon_text = mapped_value(row, mapping, "longitude")
+    lat = as_float(lat_text)
+    lon = as_float(lon_text)
+    if not lat_text or not lon_text:
+        missing_coords = []
+        if not lat_text:
+            missing_coords.append("Latitude")
+        if not lon_text:
+            missing_coords.append("Longitude")
+        add_issue("ERROR", f"Missing coordinates: {', '.join(missing_coords)}")
+    elif lat is None or lon is None:
+        add_issue("ERROR", "Invalid coordinate number format")
+    else:
+        if not -90 <= lat <= 90 or not -180 <= lon <= 180:
+            add_issue("ERROR", "Coordinates out of range")
+        if lat == 0 or lon == 0:
+            zero_coords = []
+            if lat == 0:
+                zero_coords.append("Latitude")
+            if lon == 0:
+                zero_coords.append("Longitude")
+            add_issue("ERROR", f"Coordinates contain zero placeholder: {', '.join(zero_coords)}")
 
     country = normalize_country(mapped_value(row, mapping, "country_code"))
     postal_code = mapped_value(row, mapping, "postal_code")
@@ -561,11 +619,12 @@ def precheck_row(row: pd.Series, mapping: dict[str, str | None], postal_format: 
             postal_fix = None
     if postal_severity:
         if postal_fix:
-            return "WARNING", postal_message, postal_fix
-        return postal_severity, postal_message, postal_fix
-    if postal_fix:
-        return "WARNING", "Postal code can be normalized before validation", postal_fix
-    return None, None, None
+            add_issue("WARNING", postal_message or "Postal code can be normalized before validation")
+        else:
+            add_issue(postal_severity, postal_message or "Postal code format issue")
+    if postal_fix and not postal_severity:
+        add_issue("WARNING", "Postal code can be normalized before validation")
+    return severity, "; ".join(messages) if messages else None, postal_fix
 
 
 def build_precheck(df: pd.DataFrame, mapping: dict[str, str | None], postal_format: str = "standard") -> pd.DataFrame:
@@ -577,6 +636,9 @@ def build_precheck(df: pd.DataFrame, mapping: dict[str, str | None], postal_form
                 "Row": index + 2,
                 "Severity": severity or "OK",
                 "Message": message or "",
+                "Country Code": mapped_value(row, mapping, "country_code"),
+                "Normalized Country": normalize_country(mapped_value(row, mapping, "country_code")),
+                "Postal Code": mapped_value(row, mapping, "postal_code"),
                 "Suggested Postal Code": suggested_fix or "",
                 "Address": address_display(row, mapping, postal_format) if severity is None else "",
                 "Fixed Address": fixed_address_display(row, mapping, postal_format) if suggested_fix else "",
@@ -1522,7 +1584,42 @@ def main() -> None:
     c4.metric(tr(lang, "invalid"), len(precheck_errors))
     c5.metric("Postal fixes", suggested_fix_count)
     if len(precheck_issues):
-        st.dataframe(precheck_issues.head(100), use_container_width=True)
+        st.caption("Pre-check issues are grouped by normalized country so non-Polish postal-code problems do not get hidden in long files.")
+        summary = (
+            precheck_issues.groupby(["Normalized Country", "Severity"], dropna=False)
+            .size()
+            .reset_index(name="Rows")
+            .sort_values(["Severity", "Normalized Country"])
+        )
+        st.dataframe(summary, use_container_width=True, hide_index=True)
+
+        filter_col1, filter_col2, filter_col3 = st.columns(3)
+        country_options = ["All"] + sorted(precheck_issues["Normalized Country"].dropna().astype(str).unique().tolist())
+        severity_options = ["All"] + sorted(precheck_issues["Severity"].dropna().astype(str).unique().tolist())
+        selected_issue_country = filter_col1.selectbox(
+            "Pre-check country filter",
+            country_options,
+            help="Filter issue rows by the normalized country code used for postal-code validation.",
+        )
+        selected_issue_severity = filter_col2.selectbox(
+            "Pre-check severity filter",
+            severity_options,
+            help="Show all issues, only ERROR rows, or only WARNING rows.",
+        )
+        issue_row_limit = filter_col3.number_input(
+            "Issue rows to show",
+            min_value=50,
+            max_value=max(50, len(precheck_issues)),
+            value=min(500, max(50, len(precheck_issues))),
+            step=50,
+            help="Increase this if issues from later parts of the file are not visible.",
+        )
+        visible_issues = precheck_issues.copy()
+        if selected_issue_country != "All":
+            visible_issues = visible_issues[visible_issues["Normalized Country"].astype(str) == selected_issue_country]
+        if selected_issue_severity != "All":
+            visible_issues = visible_issues[visible_issues["Severity"].astype(str) == selected_issue_severity]
+        st.dataframe(visible_issues.head(int(issue_row_limit)), use_container_width=True, hide_index=True)
     if suggested_fix_count:
         with st.expander("How to use postal-code fixes", expanded=True):
             st.write(

@@ -59,6 +59,8 @@ Before calling any geocoding API, the app checks:
 
 - required mapped fields,
 - latitude and longitude format,
+- missing latitude/longitude values,
+- zero latitude/longitude placeholders,
 - coordinate ranges,
 - country-specific European postal-code format,
 - fixable postal-code formatting issues.
@@ -80,6 +82,8 @@ Postal-code fixes currently focus on safe normalization. In the sidebar, **Posta
 The app does not change country codes in the output. It only normalizes country-code aliases internally for validation logic.
 
 Rows with `WARNING` can still be validated using the suggested postal-code fix. Rows with `ERROR` are blocked from API calls until corrected.
+
+The pre-check issue table includes a country summary and filters. This helps find non-Polish postal-code issues in large files where many Polish rows may appear first.
 
 Use **Download fixed input XLSX** to export a corrected input workbook. Use **Download fixed input CSV** only when CSV is required by your downstream process.
 
