@@ -1,4 +1,4 @@
-# Geocoding Coordinate Validator 2.2
+# Geocoding Coordinate Validator 2.3
 
 Streamlit app for validating geographic coordinates from XLSX, CSV, or JSON files with a local SQLite cache and interchangeable geocoding providers.
 
@@ -18,6 +18,7 @@ Streamlit app for validating geographic coordinates from XLSX, CSV, or JSON file
 - Validates postal-code formats for European countries.
 - Detects fixable postal-code issues, including Polish 4-digit values that often mean Excel removed a leading zero.
 - Recognizes both 2-letter and 3-letter country codes for supported European countries, for example `PL` and `POL`, `DE` and `DEU`.
+- Lets the user choose postal-code output format: standard country format or compact format without separators.
 - Can export a fixed input workbook with postal-code fixes applied.
 - Can export fixed input as XLSX or CSV. XLSX is recommended for Excel users because it preserves leading zeros more reliably.
 - Allows custom OK/CHECK/BAD distance thresholds and match/confidence rules.
@@ -25,7 +26,8 @@ Streamlit app for validating geographic coordinates from XLSX, CSV, or JSON file
 - Exports validation results and pre-check report to Excel.
 - Supports project/session IDs so exports can be limited to one project or validation stage.
 - Stores validation session rows separately from the geocoding cache.
-- Allows loading and exporting previous sessions.
+- Allows selecting previous sessions/projects by Session ID and session name, then exporting or continuing them.
+- Can save local API-key profiles per provider in `geoapify_cache.sqlite`.
 - Allows manual input editing before pre-check, useful for missing latitude/longitude values.
 - Can generate `change_shipping_location_YYYYMMDD.xml` from validated API coordinates.
 
@@ -67,9 +69,10 @@ European postal-code rules are included for common ISO country codes such as:
 
 `AL`, `AD`, `AT`, `BA`, `BE`, `BG`, `BY`, `CH`, `CY`, `CZ`, `DE`, `DK`, `EE`, `ES`, `FI`, `FO`, `FR`, `GB`, `GG`, `GI`, `GR`, `HR`, `HU`, `IE`, `IM`, `IS`, `IT`, `JE`, `LI`, `LT`, `LU`, `LV`, `MC`, `MD`, `ME`, `MK`, `MT`, `NL`, `NO`, `PL`, `PT`, `RO`, `RS`, `RU`, `SE`, `SI`, `SK`, `SM`, `TR`, `UA`, `VA`, `XK`.
 
-Postal-code fixes currently focus on safe normalization:
+Postal-code fixes currently focus on safe normalization. In the sidebar, **Postal code format** controls whether fixes are written in the standard country format or as compact values without spaces/hyphens. Compact mode is useful for exports where codes are expected as `00123` instead of `00-123`.
 
 - `PL` codes are normalized to `NN-NNN`, for example `00123` -> `00-123` and `1234` -> `01-234`.
+- In compact mode, `PL` and `PT` separator-based codes are written without separators, for example `00-123` -> `00123` and `1000-123` -> `1000123`.
 - Numeric European codes with missing leading zeros are padded to the required country length, for example German `4109` -> `04109`.
 - Countries with standard separators are normalized, for example `11000` -> `110 00` for Czechia/Slovakia/Sweden/Greece and `1000123` -> `1000-123` for Portugal.
 - Alphanumeric postal codes are uppercased and spaced where appropriate, for example `SW1A1AA` -> `SW1A 1AA` and `1012AB` -> `1012 AB`.
@@ -155,7 +158,7 @@ Existing v1 Geoapify cache rows are migrated automatically into the v2 table wit
 
 ## Sessions and Projects
 
-Version 2.1 separates provider cache from validation sessions.
+Version 2.3 separates provider cache from validation sessions.
 
 The provider cache is still shared and prevents repeated paid API calls for the same provider/address.
 
@@ -169,6 +172,21 @@ In the sidebar:
 4. Download exports from the current session.
 
 You can also load previous sessions from the sidebar and export their saved results later.
+
+The **Previous sessions / projects** selector shows project name, Session ID, and last update time. Use **Use as active session** when you want to continue a saved session instead of only downloading its previous export.
+
+## Local API Profiles
+
+API keys are not saved automatically.
+
+If you want the app to remember a key on your own computer:
+
+1. Select a provider.
+2. Enter the API key.
+3. Enter a profile name.
+4. Click **Save local API profile**.
+
+Saved profiles are stored locally in `geoapify_cache.sqlite`. Use this only on a trusted machine because the key is stored in the local database.
 
 ## Manual Data Editing
 
